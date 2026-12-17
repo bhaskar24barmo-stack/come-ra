@@ -25,6 +25,7 @@ declare module "lucide-react" {
   export const Crown: LucideIcon;
   export const Edit3: LucideIcon;
   export const Eye: LucideIcon;
+  export const Flame: LucideIcon;
   export const Home: LucideIcon;
   export const LogOut: LucideIcon;
   export const Play: LucideIcon;
@@ -33,6 +34,7 @@ declare module "lucide-react" {
   export const Radio: LucideIcon;
   export const RefreshCw: LucideIcon;
   export const RotateCcw: LucideIcon;
+  export const RotateCw: LucideIcon;
   export const Save: LucideIcon;
   export const Send: LucideIcon;
   export const Settings: LucideIcon;
@@ -42,6 +44,7 @@ declare module "lucide-react" {
   export const ShieldCheck: LucideIcon;
   export const Skull: LucideIcon;
   export const Smartphone: LucideIcon;
+  export const Target: LucideIcon;
   export const Trophy: LucideIcon;
   export const User: LucideIcon;
   export const UserPlus: LucideIcon;
@@ -50,4 +53,5 @@ declare module "lucide-react" {
   export const Wifi: LucideIcon;
   export const X: LucideIcon;
   export const Zap: LucideIcon;
+  export const ZoomIn: LucideIcon;
 }

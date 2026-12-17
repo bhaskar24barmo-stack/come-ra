@@ -5,6 +5,8 @@ import type { GunId } from "../game/types";
 class SpatialAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseCache: AudioBuffer | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private compNode: DynamicsCompressorNode | null = null;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -23,12 +25,47 @@ class SpatialAudioEngine {
     return this.ctx;
   }
 
+  private getCompressor(ctx: AudioContext): DynamicsCompressorNode {
+    if (!this.compNode || this.compNode.context !== ctx) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.16;
+      comp.connect(ctx.destination);
+      this.compNode = comp;
+    }
+    return this.compNode;
+  }
+
+  private getReverb(ctx: AudioContext): ConvolverNode {
+    if (!this.reverbNode || this.reverbNode.context !== ctx) {
+      const length = Math.floor(ctx.sampleRate * 0.42);
+      const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          const decay = Math.pow(1 - i / length, 2.8);
+          data[i] = (Math.random() * 2 - 1) * decay;
+        }
+      }
+      const conv = ctx.createConvolver();
+      conv.buffer = impulse;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.24;
+      conv.connect(wet).connect(this.getCompressor(ctx));
+      this.reverbNode = conv;
+    }
+    return this.reverbNode;
+  }
+
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.noiseCache && this.noiseCache.sampleRate === ctx.sampleRate) {
       return this.noiseCache;
     }
     const sampleRate = ctx.sampleRate;
-    const length = Math.floor(sampleRate * 0.6);
+    const length = Math.floor(sampleRate * 0.75);
     const buffer = ctx.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
@@ -51,6 +88,25 @@ class SpatialAudioEngine {
     return curve;
   }
 
+  private scheduleShellClink(
+    ctx: AudioContext,
+    dest: AudioNode,
+    delaySec: number,
+    vol: number
+  ): void {
+    const t = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(3600 + Math.random() * 650, t);
+    osc.frequency.exponentialRampToValueAtTime(2100, t + 0.045);
+    g.gain.setValueAtTime(vol * 0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.connect(g).connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
   public triggerHaptic(pattern: number | number[], enabled: boolean): void {
     if (!enabled || typeof navigator === "undefined" || !navigator.vibrate) {
       return;
@@ -63,9 +119,8 @@ class SpatialAudioEngine {
   }
 
   /**
-   * Multi-layered realistic + sci-fi tactical gun sound engine:
-   * Combines sub-bass chest thump, shaped gunshot crack, mechanical bolt click,
-   * and weapon-specific tail resonance.
+   * High-impact tactical gun audio with room reverb tail, saturated punch,
+   * weapon-specific transients, mechanical cycling, and brass shell clinks.
    */
   public playGunShot(options: {
     gunId: GunId;
@@ -77,71 +132,57 @@ class SpatialAudioEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const vol = Math.max(0.02, Math.min(1, options.volume / 100)) * 0.48;
-
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -12;
-    comp.ratio.value = 6;
-    comp.connect(ctx.destination);
+    const vol = Math.max(0.02, Math.min(1, options.volume / 100)) * 0.54;
+    const comp = this.getCompressor(ctx);
+    const reverb = this.getReverb(ctx);
 
     const master = ctx.createGain();
     master.connect(comp);
+    master.connect(reverb);
 
     const shaper = ctx.createWaveShaper();
-    shaper.curve = this.makeDistortionCurve(28);
+    shaper.curve = this.makeDistortionCurve(36);
     shaper.connect(master);
 
     const noiseBuf = this.getNoiseBuffer(ctx);
 
     switch (options.gunId) {
       case "pistol": {
-        // Sharp 9mm / Pulse Pistol crack + crisp slide snap
         const body = ctx.createOscillator();
         const bodyGain = ctx.createGain();
         body.type = "triangle";
-        body.frequency.setValueAtTime(240, now);
-        body.frequency.exponentialRampToValueAtTime(58, now + 0.11);
-        bodyGain.gain.setValueAtTime(vol * 1.15, now);
-        bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        body.frequency.setValueAtTime(270, now);
+        body.frequency.exponentialRampToValueAtTime(52, now + 0.12);
+        bodyGain.gain.setValueAtTime(vol * 1.25, now);
+        bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
         body.connect(bodyGain).connect(shaper);
         body.start(now);
-        body.stop(now + 0.14);
+        body.stop(now + 0.15);
 
         const crack = ctx.createBufferSource();
         crack.buffer = noiseBuf;
         const bp = ctx.createBiquadFilter();
         bp.type = "bandpass";
-        bp.frequency.setValueAtTime(2200, now);
-        bp.Q.value = 0.8;
+        bp.frequency.setValueAtTime(2500, now);
+        bp.Q.value = 0.85;
         const cg = ctx.createGain();
-        cg.gain.setValueAtTime(vol * 0.95, now);
-        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        cg.gain.setValueAtTime(vol * 1.1, now);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
         crack.connect(bp).connect(cg).connect(shaper);
         crack.start(now);
-        crack.stop(now + 0.13);
+        crack.stop(now + 0.14);
 
-        // Metallic slide click 45ms later
-        const click = ctx.createOscillator();
-        const clickGain = ctx.createGain();
-        click.type = "square";
-        click.frequency.setValueAtTime(2800, now + 0.045);
-        click.frequency.exponentialRampToValueAtTime(900, now + 0.075);
-        clickGain.gain.setValueAtTime(vol * 0.22, now + 0.045);
-        clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-        click.connect(clickGain).connect(master);
-        click.start(now + 0.045);
-        click.stop(now + 0.085);
+        this.scheduleShellClink(ctx, comp, 0.19, vol);
         break;
       }
 
       case "smg": {
-        // Rapid punchy SMG bark + crisp mechanical bolt cycle
         const punch = ctx.createOscillator();
         const pg = ctx.createGain();
         punch.type = "sawtooth";
-        punch.frequency.setValueAtTime(310, now);
-        punch.frequency.exponentialRampToValueAtTime(75, now + 0.065);
-        pg.gain.setValueAtTime(vol * 0.85, now);
+        punch.frequency.setValueAtTime(350 + Math.random() * 25, now);
+        punch.frequency.exponentialRampToValueAtTime(70, now + 0.065);
+        pg.gain.setValueAtTime(vol * 0.92, now);
         pg.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
         punch.connect(pg).connect(shaper);
         punch.start(now);
@@ -151,53 +192,54 @@ class SpatialAudioEngine {
         burst.buffer = noiseBuf;
         const hp = ctx.createBiquadFilter();
         hp.type = "bandpass";
-        hp.frequency.value = 1750;
+        hp.frequency.value = 2050;
         const bg = ctx.createGain();
-        bg.gain.setValueAtTime(vol * 0.78, now);
+        bg.gain.setValueAtTime(vol * 0.88, now);
         bg.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
         burst.connect(hp).connect(bg).connect(shaper);
         burst.start(now);
         burst.stop(now + 0.065);
+
+        this.scheduleShellClink(ctx, comp, 0.09, vol * 0.65);
         break;
       }
 
       case "shotgun": {
-        // Massive 12-gauge blast + low chest thump + pump rack sound
         const boom = ctx.createOscillator();
         const bg = ctx.createGain();
         boom.type = "sine";
-        boom.frequency.setValueAtTime(160, now);
-        boom.frequency.exponentialRampToValueAtTime(32, now + 0.34);
-        bg.gain.setValueAtTime(vol * 1.7, now);
-        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        boom.frequency.setValueAtTime(185, now);
+        boom.frequency.exponentialRampToValueAtTime(28, now + 0.36);
+        bg.gain.setValueAtTime(vol * 1.9, now);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
         boom.connect(bg).connect(shaper);
         boom.start(now);
-        boom.stop(now + 0.38);
+        boom.stop(now + 0.4);
 
         const blast = ctx.createBufferSource();
         blast.buffer = noiseBuf;
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.setValueAtTime(3400, now);
-        lp.frequency.exponentialRampToValueAtTime(260, now + 0.32);
+        lp.frequency.setValueAtTime(4200, now);
+        lp.frequency.exponentialRampToValueAtTime(240, now + 0.35);
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(vol * 1.45, now);
-        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+        ng.gain.setValueAtTime(vol * 1.6, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
         blast.connect(lp).connect(ng).connect(shaper);
         blast.start(now);
-        blast.stop(now + 0.36);
+        blast.stop(now + 0.38);
 
-        // Pump action chuk-chuk at 280ms
-        [0.26, 0.36].forEach((offset, i) => {
+        // Pump action rack
+        [0.24, 0.35].forEach((offset, i) => {
           const rack = ctx.createBufferSource();
           rack.buffer = noiseBuf;
           const rf = ctx.createBiquadFilter();
           rf.type = "bandpass";
-          rf.frequency.value = i === 0 ? 1500 : 2100;
+          rf.frequency.value = i === 0 ? 1550 : 2300;
           const rg = ctx.createGain();
-          rg.gain.setValueAtTime(vol * 0.35, now + offset);
+          rg.gain.setValueAtTime(vol * 0.42, now + offset);
           rg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.055);
-          rack.connect(rf).connect(rg).connect(master);
+          rack.connect(rf).connect(rg).connect(comp);
           rack.start(now + offset);
           rack.stop(now + offset + 0.06);
         });
@@ -205,29 +247,30 @@ class SpatialAudioEngine {
       }
 
       case "sniper": {
-        // Supersonic Rail Sniper crack + deep shockwave + high-tech whine tail
         const crack = ctx.createBufferSource();
         crack.buffer = noiseBuf;
         const bp = ctx.createBiquadFilter();
         bp.type = "highpass";
-        bp.frequency.setValueAtTime(900, now);
+        bp.frequency.setValueAtTime(950, now);
         const cg = ctx.createGain();
-        cg.gain.setValueAtTime(vol * 1.4, now);
-        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        cg.gain.setValueAtTime(vol * 1.55, now);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
         crack.connect(bp).connect(cg).connect(shaper);
         crack.start(now);
-        crack.stop(now + 0.3);
+        crack.stop(now + 0.34);
 
         const rail = ctx.createOscillator();
         const rg = ctx.createGain();
         rail.type = "sawtooth";
-        rail.frequency.setValueAtTime(1650, now);
-        rail.frequency.exponentialRampToValueAtTime(52, now + 0.42);
-        rg.gain.setValueAtTime(vol * 1.15, now);
-        rg.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+        rail.frequency.setValueAtTime(1850, now);
+        rail.frequency.exponentialRampToValueAtTime(45, now + 0.45);
+        rg.gain.setValueAtTime(vol * 1.3, now);
+        rg.gain.exponentialRampToValueAtTime(0.001, now + 0.47);
         rail.connect(rg).connect(shaper);
         rail.start(now);
-        rail.stop(now + 0.45);
+        rail.stop(now + 0.49);
+
+        this.scheduleShellClink(ctx, comp, 0.42, vol);
         break;
       }
     }
@@ -236,9 +279,15 @@ class SpatialAudioEngine {
   public playTone(options: {
     type:
       | "hitmarker"
+      | "kill"
+      | "win"
       | "hit"
       | "dead"
       | "reload"
+      | "dryfire"
+      | "lock"
+      | "switch"
+      | "radar"
       | "friend"
       | "calibrate"
       | "error";
@@ -250,56 +299,113 @@ class SpatialAudioEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const vol = Math.max(0.01, Math.min(1, options.volume / 100)) * 0.32;
+    const vol = Math.max(0.01, Math.min(1, options.volume / 100)) * 0.35;
     const masterGain = ctx.createGain();
-    masterGain.connect(ctx.destination);
+    masterGain.connect(this.getCompressor(ctx));
     const osc = ctx.createOscillator();
     osc.connect(masterGain);
 
     switch (options.type) {
       case "hitmarker":
-        // Crisp tactical FPS hitmarker tick
         osc.type = "triangle";
-        osc.frequency.setValueAtTime(1450, now);
-        osc.frequency.exponentialRampToValueAtTime(820, now + 0.055);
-        masterGain.gain.setValueAtTime(vol * 0.9, now);
-        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+        osc.frequency.setValueAtTime(1650, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.05);
+        masterGain.gain.setValueAtTime(vol * 1.05, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
         osc.start(now);
-        osc.stop(now + 0.07);
+        osc.stop(now + 0.065);
+        break;
+      case "kill":
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(720, now);
+        osc.frequency.setValueAtTime(1080, now + 0.065);
+        osc.frequency.setValueAtTime(1520, now + 0.13);
+        masterGain.gain.setValueAtTime(vol * 1.2, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+        osc.start(now);
+        osc.stop(now + 0.32);
+        break;
+      case "win":
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = "triangle";
+          const start = now + idx * 0.09;
+          o.frequency.setValueAtTime(freq, start);
+          g.gain.setValueAtTime(vol * 0.9, start);
+          g.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+          o.connect(g).connect(this.getCompressor(ctx));
+          o.start(start);
+          o.stop(start + 0.3);
+        });
         break;
       case "hit":
         osc.type = "sawtooth";
         osc.frequency.setValueAtTime(220, now);
-        osc.frequency.exponentialRampToValueAtTime(90, now + 0.14);
-        masterGain.gain.setValueAtTime(vol * 1.1, now);
-        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.frequency.exponentialRampToValueAtTime(82, now + 0.15);
+        masterGain.gain.setValueAtTime(vol * 1.2, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
         osc.start(now);
-        osc.stop(now + 0.17);
+        osc.stop(now + 0.18);
         break;
       case "dead":
         osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(280, now);
-        osc.frequency.exponentialRampToValueAtTime(52, now + 0.55);
-        masterGain.gain.setValueAtTime(vol * 1.3, now);
-        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+        osc.frequency.setValueAtTime(290, now);
+        osc.frequency.exponentialRampToValueAtTime(45, now + 0.62);
+        masterGain.gain.setValueAtTime(vol * 1.4, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
         osc.start(now);
-        osc.stop(now + 0.6);
+        osc.stop(now + 0.67);
         break;
       case "reload":
-        // Two-step magazine out + lock in click
         osc.type = "square";
         osc.frequency.setValueAtTime(520, now);
-        osc.frequency.setValueAtTime(940, now + 0.11);
+        osc.frequency.setValueAtTime(1020, now + 0.11);
         masterGain.gain.setValueAtTime(vol * 0.45, now);
         masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
         osc.start(now);
         osc.stop(now + 0.24);
         break;
+      case "dryfire":
+        osc.type = "square";
+        osc.frequency.setValueAtTime(1400, now);
+        osc.frequency.exponentialRampToValueAtTime(600, now + 0.025);
+        masterGain.gain.setValueAtTime(vol * 0.5, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+        osc.start(now);
+        osc.stop(now + 0.035);
+        break;
+      case "lock":
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(1320, now);
+        osc.frequency.setValueAtTime(1680, now + 0.03);
+        masterGain.gain.setValueAtTime(vol * 0.28, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        osc.start(now);
+        osc.stop(now + 0.075);
+        break;
+      case "switch":
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(880, now);
+        osc.frequency.exponentialRampToValueAtTime(1280, now + 0.045);
+        masterGain.gain.setValueAtTime(vol * 0.48, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+        osc.start(now);
+        osc.stop(now + 0.06);
+        break;
+      case "radar":
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(1180, now);
+        masterGain.gain.setValueAtTime(vol * 0.25, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.12);
+        break;
       case "friend":
       case "calibrate":
         osc.type = "sine";
-        osc.frequency.setValueAtTime(580, now);
-        osc.frequency.setValueAtTime(880, now + 0.09);
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.setValueAtTime(930, now + 0.09);
         masterGain.gain.setValueAtTime(vol * 0.9, now);
         masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
         osc.start(now);

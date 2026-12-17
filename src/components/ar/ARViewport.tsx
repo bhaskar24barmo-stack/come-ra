@@ -32,7 +32,7 @@ import type {
   SpatialPose,
 } from "@/lib/game/types";
 import { useBarmo } from "../BarmoProvider";
-import { ArenaHUD } from "./ArenaHUD";
+import { ArenaHUD, type EnemyDirectionHint } from "./ArenaHUD";
 
 interface PopupEntry {
   sprite: THREE.Sprite;
@@ -41,6 +41,12 @@ interface PopupEntry {
 
 interface BulletTracerEntry {
   line: THREE.Line;
+  expiresAt: number;
+}
+
+interface SparkEntry {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
   expiresAt: number;
 }
 
@@ -58,6 +64,7 @@ export function ARViewport({
   const [cameraActive, setCameraActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [gyroActive, setGyroActive] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("online");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -65,11 +72,22 @@ export function ARViewport({
     player: RoomPlayerState;
     distance: number;
   } | null>(null);
+  const [offscreenEnemies, setOffscreenEnemies] = useState<
+    EnemyDirectionHint[]
+  >([]);
+  const [nearestEnemy, setNearestEnemy] = useState<{
+    username: string;
+    distance: number;
+  } | null>(null);
+
   const [selectedGun, setSelectedGun] = useState<GunId>(
     profile.favoriteGun || "pistol"
   );
-  const [ammo, setAmmo] = useState<number>(GUNS[profile.favoriteGun || "pistol"].magSize);
+  const [ammo, setAmmo] = useState<number>(
+    GUNS[profile.favoriteGun || "pistol"].magSize
+  );
   const [isReloading, setIsReloading] = useState(false);
+  const [isScoped, setIsScoped] = useState(false);
   const [recoilTrigger, setRecoilTrigger] = useState(0);
   const [hitMarkerAt, setHitMarkerAt] = useState(0);
   const [damageFlashAt, setDamageFlashAt] = useState(0);
@@ -97,6 +115,7 @@ export function ARViewport({
   const rigsRef = useRef<Map<string, ARTargetRig>>(new Map());
   const popupsRef = useRef<PopupEntry[]>([]);
   const tracersRef = useRef<BulletTracerEntry[]>([]);
+  const sparksRef = useRef<SparkEntry[]>([]);
 
   const roomRef = useRef<RoomData>(initialRoom);
   const calibrationRef = useRef<CalibrationOffset>(IDENTITY_CALIBRATION);
@@ -105,9 +124,21 @@ export function ARViewport({
   const targetQuatRef = useRef(new THREE.Quaternion());
   const prevHpRef = useRef<Map<string, number>>(new Map());
   const prevMembersCountRef = useRef<number>(initialRoom.members.length);
+  const prevMatchStatusRef = useRef<string>(
+    initialRoom.activeMatch?.status || "active"
+  );
+  const prevLockedIdRef = useRef<string | null>(null);
   const spectateRef = useRef<string | null>(null);
   const gunRef = useRef<GunId>(selectedGun);
+  const ammoRef = useRef<number>(ammo);
+  const reloadRef = useRef<boolean>(isReloading);
+  const lockedRef = useRef<{ player: RoomPlayerState; distance: number } | null>(
+    null
+  );
+  const scopedRef = useRef<boolean>(false);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoFireTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastRadarTickRef = useRef<number>(0);
 
   useEffect(() => {
     roomRef.current = room;
@@ -118,10 +149,54 @@ export function ARViewport({
   }, [selectedGun]);
 
   useEffect(() => {
+    ammoRef.current = ammo;
+  }, [ammo]);
+
+  useEffect(() => {
+    reloadRef.current = isReloading;
+  }, [isReloading]);
+
+  useEffect(() => {
+    lockedRef.current = lockedTarget;
+    const nextId = lockedTarget?.player.playerId ?? null;
+    if (nextId && nextId !== prevLockedIdRef.current) {
+      spatialAudio.playTone({
+        type: "lock",
+        enabled: settings.soundEnabled,
+        volume: settings.volume,
+      });
+    }
+    prevLockedIdRef.current = nextId;
+  }, [lockedTarget, settings.soundEnabled, settings.volume]);
+
+  useEffect(() => {
+    scopedRef.current = isScoped;
+  }, [isScoped]);
+
+  useEffect(() => {
     spectateRef.current = spectatingTargetId;
   }, [spectatingTargetId]);
 
-  // Alert when a new friend connects to the room
+  useEffect(() => {
+    const updateViewportSize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setIsPortrait(h > w);
+      if (cameraRef.current && rendererRef.current) {
+        cameraRef.current.aspect = w / h;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(w, h);
+      }
+    };
+    updateViewportSize();
+    window.addEventListener("resize", updateViewportSize);
+    window.addEventListener("orientationchange", updateViewportSize);
+    return () => {
+      window.removeEventListener("resize", updateViewportSize);
+      window.removeEventListener("orientationchange", updateViewportSize);
+    };
+  }, []);
+
   useEffect(() => {
     const count = room.members.length;
     if (count > prevMembersCountRef.current) {
@@ -138,7 +213,20 @@ export function ARViewport({
     prevMembersCountRef.current = count;
   }, [room.members, profile.id, settings.soundEnabled, settings.volume, toast]);
 
-  // Connect multiplayer SSE + Supabase Realtime Broadcast
+  useEffect(() => {
+    const status = room.activeMatch?.status || "active";
+    if (status === "finished" && prevMatchStatusRef.current !== "finished") {
+      if (room.activeMatch?.winnerId === profile.id) {
+        spatialAudio.playTone({
+          type: "win",
+          enabled: settings.soundEnabled,
+          volume: settings.volume,
+        });
+      }
+    }
+    prevMatchStatusRef.current = status;
+  }, [room.activeMatch, profile.id, settings.soundEnabled, settings.volume]);
+
   useEffect(() => {
     const client = new RoomRealtimeClient(initialRoom.code, profile.id, {
       onRoomUpdate: (nextRoom) => {
@@ -172,7 +260,6 @@ export function ARViewport({
     };
   }, [initialRoom.code, profile.id]);
 
-  // Damage popups, hit sound, and death alert when HP drops
   useEffect(() => {
     const match = room.activeMatch;
     if (!match) return;
@@ -196,6 +283,27 @@ export function ARViewport({
             expiresAt: Date.now() + 950,
           });
           rig.hitFlashUntil = Date.now() + 260;
+
+          const sparkColor = ps.hp <= 0 ? 0xff4d8d : 0x00f0ff;
+          for (let i = 0; i < 8; i++) {
+            const spark = new THREE.Mesh(
+              new THREE.BoxGeometry(0.08, 0.08, 0.08),
+              new THREE.MeshBasicMaterial({ color: sparkColor })
+            );
+            spark.position
+              .copy(rig.root.position)
+              .add(new THREE.Vector3(0, 1.15, 0));
+            scene.add(spark);
+            sparksRef.current.push({
+              mesh: spark,
+              vel: new THREE.Vector3(
+                (Math.random() - 0.5) * 5,
+                Math.random() * 4,
+                (Math.random() - 0.5) * 5
+              ),
+              expiresAt: Date.now() + 450,
+            });
+          }
         }
 
         if (ps.playerId === profile.id) {
@@ -214,6 +322,7 @@ export function ARViewport({
 
   const stopEngines = useCallback(() => {
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    if (autoFireTimerRef.current) clearInterval(autoFireTimerRef.current);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -222,6 +331,14 @@ export function ARViewport({
       rendererRef.current.setAnimationLoop(null);
       rendererRef.current.dispose();
       rendererRef.current = null;
+    }
+    try {
+      const ori = window.screen?.orientation as unknown as {
+        unlock?: () => void;
+      };
+      ori?.unlock?.();
+    } catch {
+      // Ignore
     }
     rigsRef.current.clear();
   }, []);
@@ -287,7 +404,12 @@ export function ARViewport({
             color: ps.avatarColor,
             hp: ps.hp,
             maxHp: ps.maxHp,
-            status: ps.status === "active" ? "active" : ps.status === "dead" ? "dead" : "spectating",
+            status:
+              ps.status === "active"
+                ? "active"
+                : ps.status === "dead"
+                ? "dead"
+                : "spectating",
           });
           scene.add(rig.root);
           rigsRef.current.set(ps.playerId, rig);
@@ -371,15 +493,29 @@ export function ARViewport({
         }
         return true;
       });
+
+      sparksRef.current = sparksRef.current.filter((sp) => {
+        if (now >= sp.expiresAt) {
+          scene.remove(sp.mesh);
+          return false;
+        }
+        sp.vel.y -= dt * 9.8;
+        sp.mesh.position.addScaledVector(sp.vel, dt);
+        sp.mesh.rotation.x += dt * 8;
+        sp.mesh.rotation.y += dt * 8;
+        return true;
+      });
     },
     [profile.id]
   );
 
-  const updateTargetLock = useCallback(
-    (camera: THREE.Camera) => {
+  const updateEnemyTracking = useCallback(
+    (camera: THREE.PerspectiveCamera) => {
       const match = roomRef.current.activeMatch;
       if (!match) {
         setLockedTarget(null);
+        setOffscreenEnemies([]);
+        setNearestEnemy(null);
         return;
       }
 
@@ -388,9 +524,12 @@ export function ARViewport({
       const camDir = new THREE.Vector3();
       camera.getWorldPosition(camPos);
       camera.getWorldDirection(camDir);
+      camera.updateMatrixWorld();
 
       let best: { player: RoomPlayerState; distance: number; score: number } | null =
         null;
+      let nearest: { username: string; distance: number } | null = null;
+      const hints: EnemyDirectionHint[] = [];
 
       for (const ps of Object.values(match.players)) {
         if (ps.playerId === profile.id || ps.status !== "active") continue;
@@ -402,12 +541,43 @@ export function ARViewport({
           .add(new THREE.Vector3(0, 1.15, 0));
         const toTarget = targetCenter.clone().sub(camPos);
         const dist = toTarget.length();
-        if (dist > gun.maxRange || dist < 0.2) continue;
+        if (dist < 0.2) continue;
 
-        const dot = camDir.dot(toTarget.normalize());
-        const lockThreshold = gun.id === "shotgun" ? 0.72 : gun.id === "sniper" ? 0.9 : 0.82;
-        if (dot >= lockThreshold) {
-          if (!best || dot > best.score) {
+        if (!nearest || dist < nearest.distance) {
+          nearest = { username: ps.username, distance: dist };
+        }
+
+        const camSpace = targetCenter.clone().applyMatrix4(camera.matrixWorldInverse);
+        const isBehind = camSpace.z > 0;
+        const ndc = targetCenter.clone().project(camera);
+
+        if (isBehind || Math.abs(ndc.x) > 0.86) {
+          const isLeft = isBehind ? camSpace.x > 0 : camSpace.x < 0;
+          const vPct = Math.max(
+            24,
+            Math.min(76, 50 - ndc.y * (isBehind ? -20 : 28))
+          );
+          hints.push({
+            id: ps.playerId,
+            username: ps.username,
+            color: ps.avatarColor,
+            distance: dist,
+            side: isBehind
+              ? isLeft
+                ? "behind-left"
+                : "behind-right"
+              : isLeft
+              ? "left"
+              : "right",
+            verticalPct: vPct,
+          });
+        }
+
+        if (dist <= gun.maxRange) {
+          const dot = camDir.dot(toTarget.normalize());
+          const lockThreshold =
+            gun.id === "shotgun" ? 0.72 : gun.id === "sniper" ? 0.9 : 0.82;
+          if (dot >= lockThreshold && (!best || dot > best.score)) {
             best = { player: ps, distance: dist, score: dot };
           }
         }
@@ -425,6 +595,13 @@ export function ARViewport({
         }
         return best ? { player: best.player, distance: best.distance } : null;
       });
+
+      const now = Date.now();
+      if (now - lastRadarTickRef.current > 110) {
+        lastRadarTickRef.current = now;
+        setOffscreenEnemies(hints);
+        setNearestEnemy(nearest);
+      }
     },
     [profile.id]
   );
@@ -435,7 +612,17 @@ export function ARViewport({
       setErrorMsg(null);
 
       try {
-        // Request iOS 13+ DeviceOrientation permission inside user tap
+        try {
+          const ori = window.screen?.orientation as unknown as {
+            lock?: (o: string) => Promise<void>;
+          };
+          if (ori?.lock) {
+            await ori.lock("landscape");
+          }
+        } catch {
+          // Safari/desktop ignore orientation lock cleanly
+        }
+
         const DevOri = window.DeviceOrientationEvent as unknown as {
           requestPermission?: () => Promise<"granted" | "denied">;
         };
@@ -443,14 +630,14 @@ export function ARViewport({
           try {
             await DevOri.requestPermission();
           } catch {
-            // Touch drag still works
+            // Touch drag fallback
           }
         }
 
         if (withCamera) {
           if (!navigator.mediaDevices?.getUserMedia) {
             throw new Error(
-              "Camera unavailable here. Use HTTPS or play in 3D Mode."
+              "Camera unavailable here. Use HTTPS or play without camera."
             );
           }
           const stream = await navigator.mediaDevices.getUserMedia({
@@ -480,6 +667,16 @@ export function ARViewport({
           const dt = Math.min(0.05, (time - lastTime) / 1000);
           lastTime = time;
 
+          const targetFov = scopedRef.current
+            ? gunRef.current === "sniper"
+              ? 36
+              : 50
+            : 68;
+          if (Math.abs(built.camera.fov - targetFov) > 0.2) {
+            built.camera.fov += (targetFov - built.camera.fov) * Math.min(1, dt * 14);
+            built.camera.updateProjectionMatrix();
+          }
+
           const spectateId = spectateRef.current;
           const spectated = spectateId
             ? roomRef.current.activeMatch?.players[spectateId]
@@ -499,7 +696,7 @@ export function ARViewport({
 
             if (gyroRef.current.hasData) {
               computePhoneQuaternion(gyroRef.current, targetQuatRef.current);
-              built.camera.quaternion.slerp(targetQuatRef.current, 0.38);
+              built.camera.quaternion.slerp(targetQuatRef.current, 0.42);
               localRawPoseRef.current.yaw = extractYawFromQuaternion(
                 built.camera.quaternion
               );
@@ -518,7 +715,7 @@ export function ARViewport({
           void realtimeRef.current?.sendPose(shared);
 
           syncMatchEntities(built.scene, dt, Date.now());
-          updateTargetLock(built.camera);
+          updateEnemyTracking(built.camera);
           built.renderer.render(built.scene, built.camera);
         });
       } catch (err) {
@@ -529,10 +726,9 @@ export function ARViewport({
         setPhase("error");
       }
     },
-    [buildThreeScene, stopEngines, syncMatchEntities, updateTargetLock]
+    [buildThreeScene, stopEngines, syncMatchEntities, updateEnemyTracking]
   );
 
-  // Full phone-movement Gyroscope + Touch-drag + Reactive gun sway
   useEffect(() => {
     if (phase !== "active") return;
     let dragging = false;
@@ -551,13 +747,14 @@ export function ARViewport({
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      const sens = scopedRef.current ? 0.0025 : 0.005;
       if (gyroRef.current.hasData) {
-        gyroRef.current.yawOffset += dx * 0.004;
+        gyroRef.current.yawOffset += dx * sens;
       } else {
-        localRawPoseRef.current.yaw += dx * 0.005;
+        localRawPoseRef.current.yaw += dx * sens;
         localRawPoseRef.current.pitch = Math.max(
           -0.8,
-          Math.min(0.8, localRawPoseRef.current.pitch + dy * 0.005)
+          Math.min(0.8, localRawPoseRef.current.pitch + dy * sens)
         );
       }
     };
@@ -579,10 +776,9 @@ export function ARViewport({
         window.screen?.orientation?.angle ??
         (typeof window.orientation === "number" ? window.orientation : 0);
 
-      // Reactive weapon sway from phone tilt
       setSway({
-        x: Math.max(-14, Math.min(14, ev.gamma * 0.35)),
-        y: Math.max(-12, Math.min(12, (ev.beta - 75) * 0.25)),
+        x: Math.max(-14, Math.min(14, ev.gamma * 0.3)),
+        y: Math.max(-10, Math.min(10, (ev.beta - 75) * 0.22)),
       });
     };
 
@@ -611,11 +807,18 @@ export function ARViewport({
 
   const handleSelectGun = (gunId: GunId) => {
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    if (autoFireTimerRef.current) {
+      clearInterval(autoFireTimerRef.current);
+      autoFireTimerRef.current = null;
+    }
     setSelectedGun(gunId);
     setAmmo(GUNS[gunId].magSize);
+    ammoRef.current = GUNS[gunId].magSize;
     setIsReloading(false);
+    reloadRef.current = false;
+    setIsScoped(false);
     spatialAudio.playTone({
-      type: "reload",
+      type: "switch",
       enabled: settings.soundEnabled,
       volume: settings.volume,
     });
@@ -623,8 +826,9 @@ export function ARViewport({
 
   const triggerReload = useCallback(() => {
     const gun = GUNS[gunRef.current];
-    if (isReloading) return;
+    if (reloadRef.current) return;
     setIsReloading(true);
+    reloadRef.current = true;
     spatialAudio.playTone({
       type: "reload",
       enabled: settings.soundEnabled,
@@ -632,90 +836,141 @@ export function ARViewport({
     });
     reloadTimerRef.current = setTimeout(() => {
       setAmmo(gun.magSize);
+      ammoRef.current = gun.magSize;
       setIsReloading(false);
+      reloadRef.current = false;
     }, gun.reloadMs);
-  }, [isReloading, settings.soundEnabled, settings.volume]);
+  }, [settings.soundEnabled, settings.volume]);
 
-  const fireWeaponAt = async (target: RoomPlayerState | null) => {
-    if (isReloading) return;
-    if (ammo <= 0) {
-      triggerReload();
-      return;
-    }
-
-    const gun = GUNS[selectedGun];
-
-    // Reactive gun kick, gunshot audio, and haptic feedback even if firing into open air!
-    setRecoilTrigger(Date.now());
-    setAmmo((prev) => {
-      const next = Math.max(0, prev - 1);
-      if (next === 0) {
-        setTimeout(() => triggerReload(), 160);
+  const fireWeaponAt = useCallback(
+    async (target: RoomPlayerState | null) => {
+      if (reloadRef.current) return;
+      if (ammoRef.current <= 0) {
+        spatialAudio.playTone({
+          type: "dryfire",
+          enabled: settings.soundEnabled,
+          volume: settings.volume,
+        });
+        triggerReload();
+        return;
       }
-      return next;
-    });
 
-    spatialAudio.playGunShot({
-      gunId: selectedGun,
-      enabled: settings.soundEnabled,
-      volume: settings.volume,
-    });
-    spatialAudio.triggerHaptic(
-      selectedGun === "shotgun" || selectedGun === "sniper" ? 65 : 30,
-      settings.hapticsEnabled
-    );
+      const activeGunId = gunRef.current;
+      const gun = GUNS[activeGunId];
 
-    if (!target) return;
+      setRecoilTrigger(Date.now());
+      const nextAmmo = Math.max(0, ammoRef.current - 1);
+      ammoRef.current = nextAmmo;
+      setAmmo(nextAmmo);
+      if (nextAmmo === 0) {
+        setTimeout(() => triggerReload(), 140);
+      }
 
-    // 3D neon tracer from gun barrel to target
-    const scene = sceneRef.current;
-    const cam = cameraRef.current;
-    const targetRig = rigsRef.current.get(target.playerId);
-    if (scene && cam && targetRig) {
-      const start = new THREE.Vector3();
-      cam.getWorldPosition(start);
-      start.y -= 0.16;
-      const end = targetRig.root.position
-        .clone()
-        .add(new THREE.Vector3(0, 1.15, 0));
-      const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-      const mat = new THREE.LineBasicMaterial({ color: gun.color });
-      const line = new THREE.Line(geo, mat);
-      scene.add(line);
-      tracersRef.current.push({ line, expiresAt: Date.now() + 180 });
+      spatialAudio.playGunShot({
+        gunId: activeGunId,
+        enabled: settings.soundEnabled,
+        volume: settings.volume,
+      });
+      spatialAudio.triggerHaptic(
+        activeGunId === "shotgun" || activeGunId === "sniper" ? 65 : 28,
+        settings.hapticsEnabled
+      );
+
+      if (!target) return;
+
+      const scene = sceneRef.current;
+      const cam = cameraRef.current;
+      const targetRig = rigsRef.current.get(target.playerId);
+      if (scene && cam && targetRig) {
+        const start = new THREE.Vector3();
+        cam.getWorldPosition(start);
+        start.y -= 0.16;
+        const baseEnd = targetRig.root.position
+          .clone()
+          .add(new THREE.Vector3(0, 1.15, 0));
+
+        const pellets = activeGunId === "shotgun" ? 5 : 1;
+        for (let i = 0; i < pellets; i++) {
+          const end = baseEnd.clone();
+          if (pellets > 1) {
+            end.x += (Math.random() - 0.5) * 0.65;
+            end.y += (Math.random() - 0.5) * 0.55;
+            end.z += (Math.random() - 0.5) * 0.65;
+          }
+          const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+          const mat = new THREE.LineBasicMaterial({ color: gun.color });
+          const line = new THREE.Line(geo, mat);
+          scene.add(line);
+          tracersRef.current.push({ line, expiresAt: Date.now() + 180 });
+        }
+      }
+
+      const res = await fetch("/api/combat/tag", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-barmo-player-id": profile.id,
+        },
+        body: JSON.stringify({
+          roomCode: roomRef.current.code,
+          attackerId: profile.id,
+          targetId: target.playerId,
+          gunId: activeGunId,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        error?: string;
+        died?: boolean;
+        room?: RoomData;
+      };
+
+      if (!res.ok) {
+        if (res.status !== 429) {
+          toast(data.error || "Missed!", "error");
+        }
+        return;
+      }
+
+      if (data.room) setRoom(data.room);
+      setHitMarkerAt(Date.now());
+      spatialAudio.playTone({
+        type: data.died ? "kill" : "hitmarker",
+        enabled: settings.soundEnabled,
+        volume: settings.volume,
+      });
+    },
+    [
+      profile.id,
+      settings.hapticsEnabled,
+      settings.soundEnabled,
+      settings.volume,
+      toast,
+      triggerReload,
+    ]
+  );
+
+  const handleTriggerDown = () => {
+    void fireWeaponAt(lockedRef.current?.player ?? null);
+    if (gunRef.current === "smg" && !autoFireTimerRef.current) {
+      autoFireTimerRef.current = setInterval(() => {
+        if (gunRef.current !== "smg" || ammoRef.current <= 0 || reloadRef.current) {
+          if (autoFireTimerRef.current) {
+            clearInterval(autoFireTimerRef.current);
+            autoFireTimerRef.current = null;
+          }
+          return;
+        }
+        void fireWeaponAt(lockedRef.current?.player ?? null);
+      }, 150);
     }
+  };
 
-    const res = await fetch("/api/combat/tag", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-barmo-player-id": profile.id,
-      },
-      body: JSON.stringify({
-        roomCode: room.code,
-        attackerId: profile.id,
-        targetId: target.playerId,
-        gunId: selectedGun,
-      }),
-    });
-
-    const data = (await res.json()) as {
-      error?: string;
-      room?: RoomData;
-    };
-
-    if (!res.ok) {
-      toast(data.error || "Missed!", "error");
-      return;
+  const handleTriggerUp = () => {
+    if (autoFireTimerRef.current) {
+      clearInterval(autoFireTimerRef.current);
+      autoFireTimerRef.current = null;
     }
-
-    if (data.room) setRoom(data.room);
-    setHitMarkerAt(Date.now());
-    spatialAudio.playTone({
-      type: "hitmarker",
-      enabled: settings.soundEnabled,
-      volume: settings.volume,
-    });
   };
 
   const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -762,7 +1017,9 @@ export function ARViewport({
       const data = (await res.json()) as { room: RoomData };
       setRoom(data.room);
       setSpectatingTargetId(null);
-      setAmmo(GUNS[selectedGun].magSize);
+      const mag = GUNS[selectedGun].magSize;
+      setAmmo(mag);
+      ammoRef.current = mag;
       toast("New round started!", "success");
     }
   };
@@ -808,12 +1065,16 @@ export function ARViewport({
             localPlayerId={profile.id}
             localPose={localSharedPose}
             gyroActive={gyroActive}
+            isPortrait={isPortrait}
             connectionStatus={connectionStatus}
             latencyMs={latencyMs}
             lockedTarget={lockedTarget}
+            offscreenEnemies={offscreenEnemies}
+            nearestEnemy={nearestEnemy}
             selectedGun={selectedGun}
             ammo={ammo}
             isReloading={isReloading}
+            isScoped={isScoped}
             recoilTrigger={recoilTrigger}
             hitMarkerAt={hitMarkerAt}
             damageFlashAt={damageFlashAt}
@@ -821,8 +1082,10 @@ export function ARViewport({
             swayY={sway.y}
             spectatingTargetId={spectatingTargetId}
             onSelectGun={handleSelectGun}
+            onToggleScope={() => setIsScoped((s) => !s)}
             onReload={triggerReload}
-            onFireShot={() => void fireWeaponAt(lockedTarget?.player ?? null)}
+            onTriggerDown={handleTriggerDown}
+            onTriggerUp={handleTriggerUp}
             onRecenterGyro={handleRecenterGyro}
             onSelectSpectateTarget={setSpectatingTargetId}
             onRematch={handleRematch}
@@ -834,7 +1097,6 @@ export function ARViewport({
           />
         )}
 
-        {/* Instant Camera Shooter Start Gate */}
         {phase === "setup" && (
           <div
             style={{
@@ -850,29 +1112,30 @@ export function ARViewport({
             <div
               className="glass-card"
               style={{
-                width: "min(94vw, 420px)",
+                width: "min(94vw, 440px)",
                 display: "flex",
                 flexDirection: "column",
-                gap: 14,
+                gap: 12,
                 textAlign: "center",
                 padding: 22,
               }}
             >
               <span className="badge-pill" style={{ alignSelf: "center" }}>
-                <Crosshair size={12} /> PHONE CAMERA SHOOTER
+                <Crosshair size={12} /> HORIZONTAL CAMERA SHOOTER
               </span>
               <h2 className="font-display" style={{ fontSize: 26 }}>
                 {room.name}
               </h2>
               <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.5 }}>
-                Turn your phone to aim, switch between 4 guns, and shoot friends
-                or targets until their HP hits 0!
+                Hold your phone <strong>horizontally</strong>, track enemies with
+                the radar &amp; edge arrows, swap 4 guns on the left rail, and
+                drop rivals to 0 HP!
               </p>
 
               <button
                 type="button"
                 className="btn btn-primary"
-                style={{ padding: "15px 18px", fontSize: 15 }}
+                style={{ padding: "14px 18px", fontSize: 15 }}
                 onClick={() => void startCameraShooter(true)}
               >
                 <Camera size={18} /> Open Camera &amp; Shoot
@@ -893,7 +1156,6 @@ export function ARViewport({
           </div>
         )}
 
-        {/* Camera Permission Recovery */}
         {phase === "error" && (
           <div
             style={{
