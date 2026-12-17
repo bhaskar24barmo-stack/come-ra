@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Crosshair, Play, QrCode, Users, Volume2 } from "lucide-react";
+import { Crosshair, Download, Play, QrCode, Smartphone, Users, Volume2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useBarmo } from "@/components/BarmoProvider";
 import { GUNS, GUN_LIST } from "@/lib/game/constants";
@@ -202,6 +202,35 @@ export default function HomePage() {
           ))}
         </div>
       </Link>
+
+      {/* Direct Android APK Download */}
+      <div
+        className="glass-card"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          borderColor: "rgba(0, 240, 255, 0.35)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Smartphone size={22} color="#00F0FF" />
+          <div>
+            <strong style={{ fontSize: 14 }}>Android APK (v1.1)</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Install horizontal shooter app
+            </div>
+          </div>
+        </div>
+        <a
+          href="/downloads/come-ra-shooter.apk"
+          download="come-ra-shooter.apk"
+          className="btn btn-primary btn-sm"
+        >
+          <Download size={14} /> Get APK
+        </a>
+      </div>
     </AppShell>
   );
 }

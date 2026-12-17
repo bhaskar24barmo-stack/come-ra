@@ -23,6 +23,7 @@ declare module "lucide-react" {
   export const Copy: LucideIcon;
   export const Crosshair: LucideIcon;
   export const Crown: LucideIcon;
+  export const Download: LucideIcon;
   export const Edit3: LucideIcon;
   export const Eye: LucideIcon;
   export const Flame: LucideIcon;

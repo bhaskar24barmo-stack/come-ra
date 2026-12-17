@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { LogOut, ShieldCheck, Volume2 } from "lucide-react";
+import { Download, LogOut, ShieldCheck, Smartphone, Volume2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useBarmo } from "@/components/BarmoProvider";
 import type { GraphicsQuality } from "@/lib/game/types";
@@ -104,6 +104,34 @@ export default function SettingsPage() {
             <LogOut size={13} /> Sign Out
           </button>
         )}
+      </div>
+
+      <div
+        className="glass-card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 12,
+          borderColor: "rgba(0, 240, 255, 0.35)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Smartphone size={20} color="#00F0FF" />
+          <div>
+            <strong style={{ fontSize: 14 }}>Android App (APK v1.1)</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Horizontal camera shooter wrapper
+            </div>
+          </div>
+        </div>
+        <a
+          href="/downloads/come-ra-shooter.apk"
+          download="come-ra-shooter.apk"
+          className="btn btn-primary btn-sm"
+        >
+          <Download size={14} /> Download
+        </a>
       </div>
     </AppShell>
   );
