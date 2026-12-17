@@ -1,0 +1,10 @@
+{
+  "name": "COME RA — Camera Shooter",
+  "short_name": "COME RA",
+  "description": "Real-world camera multiplayer shooter where friends battle in your real surroundings.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#04060f",
+  "theme_color": "#04060f"
+}

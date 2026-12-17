@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Crosshair, RefreshCw, ShieldAlert } from "lucide-react";
+import { Camera, Crosshair, RefreshCw, RotateCw, ShieldAlert } from "lucide-react";
 import {
   computeGeoBearingDeg,
   relativeCompassAngleDeg,
@@ -108,6 +108,16 @@ export function ARViewport({
     updateOrientation();
     window.addEventListener("resize", updateOrientation);
     window.addEventListener("orientationchange", updateOrientation);
+
+    try {
+      const ori = window.screen?.orientation as unknown as {
+        lock?: (o: string) => Promise<void>;
+      };
+      void ori?.lock?.("landscape")?.catch(() => undefined);
+    } catch {
+      // Ignore if browser requires fullscreen gesture
+    }
+
     return () => {
       window.removeEventListener("resize", updateOrientation);
       window.removeEventListener("orientationchange", updateOrientation);
@@ -770,6 +780,73 @@ export function ARViewport({
               </button>
               <button type="button" className="btn btn-sm" onClick={onExit}>
                 Back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isPortrait && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 70,
+              display: "grid",
+              placeItems: "center",
+              padding: 24,
+              background: "rgba(4, 6, 15, 0.98)",
+              backdropFilter: "blur(16px)",
+            }}
+          >
+            <div
+              className="glass-card"
+              style={{
+                width: "min(92vw, 390px)",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 14,
+                textAlign: "center",
+                padding: 24,
+                borderColor: "rgba(0, 240, 255, 0.45)",
+              }}
+            >
+              <div
+                style={{
+                  width: 66,
+                  height: 44,
+                  borderRadius: 10,
+                  border: "2.5px solid #00F0FF",
+                  display: "grid",
+                  placeItems: "center",
+                  boxShadow: "0 0 24px rgba(0, 240, 255, 0.35)",
+                }}
+              >
+                <RotateCw size={22} color="#00F0FF" />
+              </div>
+              <h2 className="font-display" style={{ fontSize: 24 }}>
+                HORIZONTAL MODE ONLY
+              </h2>
+              <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.5 }}>
+                Rotate your phone sideways to play COME RA in horizontal view.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%" }}
+                onClick={() => void requestHorizontalFullscreen()}
+              >
+                <RotateCw size={16} /> Switch to Horizontal
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  stopEngines();
+                  onExit();
+                }}
+              >
+                Exit
               </button>
             </div>
           </div>

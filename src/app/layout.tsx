@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "BARMO AR — Multiplayer Augmented Reality Arena",
   description:
     "Meet friends outdoors and battle through virtual energy-tag avatars in real camera-based augmented reality.",
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {

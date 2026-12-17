@@ -253,3 +253,22 @@ h3,
   animation: none !important;
   transition: none !important;
 }
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .app-frame {
+    max-width: min(92vw, 760px);
+  }
+  .screen-body {
+    padding: 12px 18px 80px;
+    gap: 10px;
+  }
+  .bottom-nav {
+    bottom: 6px;
+    padding: 5px 8px;
+    width: min(86vw, 540px);
+  }
+  .nav-item {
+    padding: 4px 2px;
+    font-size: 10px;
+  }
+}

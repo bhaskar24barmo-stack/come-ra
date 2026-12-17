@@ -103,21 +103,22 @@ export function ReactiveGun({
     <div
       style={{
         position: "absolute",
-        bottom: 6,
-        right: isScoped ? "34%" : "18%",
-        width: 248,
-        height: 156,
+        bottom: -8,
+        right: isScoped ? "calc(50% - 122px)" : "clamp(108px, 14vw, 156px)",
+        width: "clamp(195px, 27vw, 268px)",
+        height: "clamp(124px, 34vh, 168px)",
         pointerEvents: "none",
         zIndex: 18,
-        transform: `translate(${swayX + (kicking ? 18 : 0)}px, ${
-          swayY + (kicking ? 20 : 0) + (isReloading ? 50 : 0)
-        }px) rotate(${kicking ? -17 : isReloading ? 26 : isScoped ? 0 : -4}deg) scale(${
-          kicking ? 1.11 : isScoped ? 1.06 : 1
-        })`,
+        transformOrigin: "82% 85%",
+        transform: `perspective(560px) translate(${swayX + (kicking ? 12 : 0)}px, ${
+          swayY + (kicking ? 10 : 0) + (isReloading ? 56 : 0)
+        }px) rotateY(${isScoped ? -8 : -24}deg) rotateZ(${
+          kicking ? 31 : isReloading ? -18 : isScoped ? 10 : 21
+        }deg) scale(${kicking ? 1.1 : isScoped ? 1.08 : 1})`,
         transition: kicking
-          ? "transform 0.04s ease-out"
+          ? "transform 0.045s ease-out"
           : "transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)",
-        filter: `drop-shadow(0 14px 28px rgba(0,0,0,0.78)) drop-shadow(0 0 24px ${gun.color}88)`,
+        filter: `drop-shadow(0 16px 30px rgba(0,0,0,0.82)) drop-shadow(0 0 22px ${gun.color}77)`,
       }}
     >
       {/* Multi-burst muzzle flash + ejected brass shell */}
@@ -126,21 +127,21 @@ export function ReactiveGun({
           <div
             style={{
               position: "absolute",
-              top: 2,
-              left: -34,
-              width: gunId === "shotgun" ? 98 : 74,
-              height: gunId === "shotgun" ? 98 : 74,
+              top: 14,
+              left: -26,
+              width: gunId === "shotgun" ? 96 : 74,
+              height: gunId === "shotgun" ? 96 : 74,
               borderRadius: "50%",
-              background: `radial-gradient(circle, #ffffff 0%, ${gun.color} 42%, transparent 74%)`,
+              background: `radial-gradient(circle, #ffffff 0%, #FFE49E 28%, ${gun.color} 52%, transparent 76%)`,
               boxShadow: `0 0 48px ${gun.color}`,
             }}
           />
           <div
             style={{
               position: "absolute",
-              top: 24,
-              right: 52,
-              width: 15,
+              top: 22,
+              right: 64,
+              width: 16,
               height: 6,
               borderRadius: 3,
               background: "#FFB84D",

@@ -485,11 +485,11 @@ export function ArenaHUD({
         style={{
           position: "absolute",
           left: "calc(12px + env(safe-area-inset-left, 0px))",
-          top: "58%",
+          top: "49%",
           transform: "translateY(-50%)",
           display: "flex",
           flexDirection: "column",
-          gap: 6,
+          gap: 5,
           pointerEvents: "auto",
           zIndex: 25,
         }}
@@ -503,11 +503,11 @@ export function ArenaHUD({
               onClick={() => onSelectGun(g.id)}
               className="btn btn-sm"
               style={{
-                width: 112,
-                padding: "6px 8px",
+                width: 108,
+                padding: "5px 8px",
                 justifyContent: "flex-start",
                 gap: 7,
-                borderRadius: 14,
+                borderRadius: 13,
                 background: active
                   ? `linear-gradient(90deg, ${g.color}38, rgba(8,12,24,0.92))`
                   : "rgba(5, 8, 18, 0.8)",
@@ -725,14 +725,14 @@ export function ArenaHUD({
         <div
           className="glass-card"
           style={{
-            width: "min(42vw, 255px)",
-            padding: "9px 12px",
+            width: "min(36vw, 228px)",
+            padding: "8px 11px",
             background: "rgba(5, 8, 18, 0.85)",
             backdropFilter: "blur(14px)",
             pointerEvents: "auto",
             display: "flex",
             flexDirection: "column",
-            gap: 7,
+            gap: 6,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
@@ -778,8 +778,9 @@ export function ArenaHUD({
         <div
           style={{
             display: "flex",
+            flexDirection: "column",
             alignItems: "flex-end",
-            gap: 10,
+            gap: 8,
             pointerEvents: "auto",
           }}
         >
@@ -788,14 +789,14 @@ export function ArenaHUD({
             onClick={onToggleScope}
             className={`btn btn-sm ${isScoped ? "btn-primary" : ""}`}
             style={{
-              height: 46,
-              padding: "0 14px",
-              borderRadius: 16,
+              height: 40,
+              padding: "0 13px",
+              borderRadius: 14,
               background: isScoped ? gun.color : "rgba(5, 8, 18, 0.84)",
               color: isScoped ? "#04060f" : "#fff",
             }}
           >
-            <ZoomIn size={15} /> {isScoped ? "ZOOM ON" : "ZOOM"}
+            <ZoomIn size={14} /> {isScoped ? "ZOOM ON" : "ZOOM"}
           </button>
 
           <button
@@ -807,8 +808,8 @@ export function ArenaHUD({
             onPointerCancel={onTriggerUp}
             className="btn btn-primary"
             style={{
-              width: 94,
-              height: 94,
+              width: 88,
+              height: 88,
               borderRadius: "50%",
               flexDirection: "column",
               padding: 0,
@@ -818,7 +819,7 @@ export function ArenaHUD({
               touchAction: "none",
             }}
           >
-            <Crosshair size={28} />
+            <Crosshair size={26} />
             <span style={{ fontSize: 12, fontWeight: 900 }}>
               {selectedGun === "smg" ? "HOLD" : "SHOOT"}
             </span>
