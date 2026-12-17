@@ -1,28 +1,23 @@
 import {
   DEFAULT_MATCH_DURATION_SEC,
   LOBBY_COUNTDOWN_MS,
-  MAX_ENERGY,
   MAX_HP,
   MAX_ROOM_PLAYERS,
-  MAX_SHIELD,
   generateRoomCode,
 } from "../game/constants";
 import {
-  computeRegeneratedEnergy,
-  validateAndResolveTag,
-  type TagValidationResult,
+  validateAndResolveShot,
+  type ShotValidationResult,
 } from "../game/combat";
 import type {
   GameMode,
+  GunId,
   MatchEvent,
   MatchState,
-  PlacedARObject,
-  PlayerProfile,
   RoomData,
   RoomMember,
   RoomPlayerState,
   SpatialPose,
-  VirtualCheckpoint,
 } from "../game/types";
 import { getSupabaseAdminClient } from "../supabase/admin";
 
@@ -30,7 +25,6 @@ type RoomListener = (room: RoomData) => void;
 
 interface ServerMemoryStore {
   rooms: Map<string, RoomData>;
-  profiles: Map<string, PlayerProfile>;
   listeners: Map<string, Set<RoomListener>>;
 }
 
@@ -42,7 +36,6 @@ function getStore(): ServerMemoryStore {
   if (!globalThis.__barmoServerStore) {
     globalThis.__barmoServerStore = {
       rooms: new Map(),
-      profiles: new Map(),
       listeners: new Map(),
     };
   }
@@ -51,6 +44,75 @@ function getStore(): ServerMemoryStore {
 
 function cloneRoom(room: RoomData): RoomData {
   return JSON.parse(JSON.stringify(room)) as RoomData;
+}
+
+async function persistRoomToSupabase(room: RoomData): Promise<void> {
+  const admin = getSupabaseAdminClient();
+  if (!admin) return;
+  try {
+    await admin.from("barmo_rooms").upsert(
+      {
+        code: room.code,
+        state: room,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "code" }
+    );
+  } catch {
+    // Table may not be migrated yet; memory store remains operational
+  }
+}
+
+export async function loadRoomAsync(code: string): Promise<RoomData | null> {
+  const store = getStore();
+  const upper = code.trim().toUpperCase();
+  let room = store.rooms.get(upper) ?? null;
+
+  if (!room) {
+    const admin = getSupabaseAdminClient();
+    if (admin) {
+      try {
+        const { data } = await admin
+          .from("barmo_rooms")
+          .select("state")
+          .eq("code", upper)
+          .maybeSingle();
+        if (data?.state) {
+          room = data.state as RoomData;
+          store.rooms.set(upper, room);
+        }
+      } catch {
+        // Ignore if table not created yet
+      }
+    }
+  }
+
+  if (!room) return null;
+  tickRoomState(room);
+  return cloneRoom(room);
+}
+
+export async function listPublicRoomsAsync(): Promise<RoomData[]> {
+  const store = getStore();
+  const admin = getSupabaseAdminClient();
+  if (admin) {
+    try {
+      const { data } = await admin
+        .from("barmo_rooms")
+        .select("state")
+        .order("updated_at", { ascending: false })
+        .limit(20);
+      if (data) {
+        for (const row of data) {
+          const r = row.state as RoomData;
+          if (r?.code) store.rooms.set(r.code, r);
+        }
+      }
+    } catch {
+      // Ignore if table not created yet
+    }
+  }
+  return listPublicRooms();
 }
 
 export function subscribeToRoom(
@@ -76,61 +138,16 @@ export function subscribeToRoom(
 function notifyRoom(room: RoomData): void {
   const store = getStore();
   const set = store.listeners.get(room.code);
-  if (!set) return;
   const snapshot = cloneRoom(room);
+  void persistRoomToSupabase(snapshot);
+  if (!set) return;
   for (const fn of set) {
     try {
       fn(snapshot);
     } catch {
-      // Ignore closed stream listener
+      // Ignore closed listener
     }
   }
-}
-
-export function upsertProfile(profile: PlayerProfile): PlayerProfile {
-  const store = getStore();
-  store.profiles.set(profile.id, profile);
-
-  const admin = getSupabaseAdminClient();
-  if (admin && isUuid(profile.id)) {
-    void admin
-      .from("profiles")
-      .upsert(
-        {
-          id: profile.id,
-          username: profile.username,
-          player_tag: profile.playerTag,
-          bio: profile.bio,
-          avatar_color: profile.avatarColor,
-          avatar_visor: profile.avatarVisor,
-          level: profile.level,
-          xp: profile.xp,
-          total_score: profile.totalScore,
-          matches_played: profile.matchesPlayed,
-          matches_won: profile.matchesWon,
-          tags_landed: profile.tagsLanded,
-        },
-        { onConflict: "id" }
-      )
-      .then(() => undefined, () => undefined);
-  }
-
-  return profile;
-}
-
-function isUuid(v: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    v
-  );
-}
-
-function defaultCheckpoints(): VirtualCheckpoint[] {
-  return [
-    { id: "cp_north", label: "Alpha Beacon", x: 0, y: 0, z: -5, points: 75, discoveredBy: [] },
-    { id: "cp_east", label: "Ion Relay", x: 5.5, y: 0, z: -2, points: 75, discoveredBy: [] },
-    { id: "cp_west", label: "Prism Node", x: -5.5, y: 0, z: -2, points: 75, discoveredBy: [] },
-    { id: "cp_south", label: "Void Gate", x: 0, y: 0, z: 4.5, points: 100, discoveredBy: [] },
-  ];
 }
 
 function createInitialPlayerState(
@@ -139,24 +156,17 @@ function createInitialPlayerState(
   mode: GameMode,
   now: number
 ): RoomPlayerState {
-  // Spread initial spawns cleanly around the shared origin for immediate visibility
   const angle = (index * Math.PI * 2) / 6;
-  const radius = index === 0 ? 0 : 2.5;
+  const radius = index === 0 ? 0 : 2.8;
   const isSpectator = member.role === "spectator" || mode === "spectator";
   return {
     playerId: member.playerId,
     username: member.username,
     avatarColor: member.avatarColor,
-    level: member.level,
     hp: MAX_HP,
     maxHp: MAX_HP,
-    shield: MAX_SHIELD,
-    maxShield: MAX_SHIELD,
-    energy: MAX_ENERGY,
-    maxEnergy: MAX_ENERGY,
-    score: 0,
-    tagsLanded: 0,
-    eliminations: 0,
+    kills: 0,
+    gunId: "pistol",
     status: isSpectator ? "spectating" : "active",
     connectionStatus: member.connectionStatus,
     pose: {
@@ -167,19 +177,13 @@ function createInitialPlayerState(
       calibrated: member.isCalibrated,
       updatedAt: now,
     },
-    lastPulseAt: 0,
-    lastEnergyAt: now,
+    lastShotAt: 0,
   };
 }
 
-/**
- * Recompute time-dependent room transitions (countdown -> active, match timer -> finished,
- * connection heartbeat decay, energy regeneration).
- */
 export function tickRoomState(room: RoomData, now = Date.now()): RoomData {
   let changed = false;
 
-  // Check connection status timeouts
   for (const m of room.members) {
     const idleMs = now - m.lastSeenAt;
     const nextConn =
@@ -193,7 +197,6 @@ export function tickRoomState(room: RoomData, now = Date.now()): RoomData {
     }
   }
 
-  // Transition lobby countdown -> active match
   if (
     room.status === "countdown" &&
     room.countdownEndsAt &&
@@ -203,13 +206,20 @@ export function tickRoomState(room: RoomData, now = Date.now()): RoomData {
     changed = true;
   }
 
-  // Transition active match timer -> finished + regenerate energy
   if (room.activeMatch && room.activeMatch.status === "active") {
     for (const ps of Object.values(room.activeMatch.players)) {
-      const nextEnergy = computeRegeneratedEnergy(ps, now);
-      if (nextEnergy !== ps.energy) {
-        ps.energy = nextEnergy;
-        ps.lastEnergyAt = now;
+      if (ps.isBot && ps.status === "active") {
+        const idx = ps.playerId.endsWith("1")
+          ? 0
+          : ps.playerId.endsWith("2")
+          ? 1
+          : 2;
+        const speed = 0.00045 + idx * 0.00012;
+        const baseAngle = (idx * Math.PI * 2) / 3 + now * speed;
+        const radius = 3.2 + Math.sin(now * 0.001 + idx) * 0.7;
+        ps.pose.x = Number((Math.sin(baseAngle) * radius).toFixed(2));
+        ps.pose.z = Number((Math.cos(baseAngle) * radius).toFixed(2));
+        ps.pose.y = Number((Math.sin(now * 0.002 + idx * 2) * 0.25).toFixed(2));
       }
     }
 
@@ -217,8 +227,8 @@ export function tickRoomState(room: RoomData, now = Date.now()): RoomData {
       room.activeMatch.status = "finished";
       room.status = "finished";
       const ranked = Object.values(room.activeMatch.players)
-        .filter((p) => p.status !== "spectating")
-        .sort((a, b) => b.score - a.score || b.hp - a.hp);
+        .filter((p) => p.status !== "spectating" && !p.isBot)
+        .sort((a, b) => b.kills - a.kills || b.hp - a.hp);
       room.activeMatch.winnerId = ranked[0]?.playerId ?? null;
       const endEvt: MatchEvent = {
         id: `evt_end_${now}`,
@@ -228,13 +238,12 @@ export function tickRoomState(room: RoomData, now = Date.now()): RoomData {
         actorName: ranked[0]?.username,
         targetId: null,
         damageHp: 0,
-        damageShield: 0,
         message: ranked[0]
-          ? `Match complete! ${ranked[0].username} leads with ${ranked[0].score} pts.`
-          : "Match complete!",
+          ? `${ranked[0].username} wins the shootout!`
+          : "Time's up!",
         createdAt: now,
       };
-      room.activeMatch.events = [endEvt, ...room.activeMatch.events].slice(0, 40);
+      room.activeMatch.events = [endEvt, ...room.activeMatch.events].slice(0, 25);
       changed = true;
     }
   }
@@ -276,7 +285,6 @@ export function createRoom(input: {
     username: string;
     playerTag: string;
     avatarColor: string;
-    level: number;
   };
   anchorLabel?: string;
 }): RoomData {
@@ -295,7 +303,6 @@ export function createRoom(input: {
     username: input.host.username,
     playerTag: input.host.playerTag,
     avatarColor: input.host.avatarColor,
-    level: input.host.level,
     role: input.mode === "spectator" ? "spectator" : "player",
     isReady: true,
     isCalibrated: false,
@@ -306,14 +313,14 @@ export function createRoom(input: {
   const room: RoomData = {
     id: roomId,
     code,
-    name: input.name.trim().slice(0, 40) || "BARMO AR Arena",
+    name: input.name.trim().slice(0, 40) || "BARMO AR Shootout",
     hostId: input.host.playerId,
     mode: input.mode,
     isPrivate: input.isPrivate,
     maxPlayers: clampedMax,
     status: "waiting",
     countdownEndsAt: null,
-    anchorLabel: input.anchorLabel?.trim() || "Shared Floor Marker (0, 0, 0)",
+    anchorLabel: input.anchorLabel?.trim() || "Shared Floor Marker",
     members: [hostMember],
     activeMatch: null,
     createdAt: now,
@@ -332,7 +339,6 @@ export function joinRoom(input: {
     username: string;
     playerTag: string;
     avatarColor: string;
-    level: number;
   };
 }): { ok: true; room: RoomData } | { ok: false; status: number; error: string } {
   const store = getStore();
@@ -347,10 +353,8 @@ export function joinRoom(input: {
 
   const existing = room.members.find((m) => m.playerId === input.player.playerId);
   if (existing) {
-    // Reconnection path
     existing.username = input.player.username;
     existing.avatarColor = input.player.avatarColor;
-    existing.level = input.player.level;
     existing.connectionStatus = "online";
     existing.lastSeenAt = now;
     if (room.activeMatch?.players[existing.playerId]) {
@@ -374,7 +378,6 @@ export function joinRoom(input: {
     username: input.player.username,
     playerTag: input.player.playerTag,
     avatarColor: input.player.avatarColor,
-    level: input.player.level,
     role: requestedRole,
     isReady: requestedRole === "spectator",
     isCalibrated: false,
@@ -384,7 +387,6 @@ export function joinRoom(input: {
 
   room.members.push(member);
 
-  // If a match is already active, spawn late joiner or spectator into match state
   if (room.activeMatch && room.activeMatch.status === "active") {
     room.activeMatch.players[member.playerId] = createInitialPlayerState(
       member,
@@ -447,7 +449,7 @@ export function beginLobbyCountdown(
   const room = store.rooms.get(code.trim().toUpperCase());
   if (!room) return { ok: false, status: 404, error: "Room not found." };
   if (room.hostId !== requesterId) {
-    return { ok: false, status: 403, error: "Only the room host can start the session." };
+    return { ok: false, status: 403, error: "Only the room host can start!" };
   }
 
   const now = Date.now();
@@ -458,8 +460,6 @@ export function beginLobbyCountdown(
 }
 
 export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
-  const durationSec =
-    room.mode === "free_explore" ? 600 : DEFAULT_MATCH_DURATION_SEC;
   const matchId = `match_${now}_${Math.random().toString(36).slice(2, 8)}`;
 
   const players: Record<string, RoomPlayerState> = {};
@@ -467,35 +467,35 @@ export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
     players[m.playerId] = createInitialPlayerState(m, idx, room.mode, now);
   });
 
-  // In Practice mode, spawn an authoritative Holo-Drone target so solo players can test tags
   if (room.mode === "practice" && Object.keys(players).length === 1) {
-    players["bot_holo_drone_1"] = {
-      playerId: "bot_holo_drone_1",
-      username: "Holo-Drone α",
-      avatarColor: "#00E5FF",
-      level: 1,
-      hp: MAX_HP,
-      maxHp: MAX_HP,
-      shield: MAX_SHIELD,
-      maxShield: MAX_SHIELD,
-      energy: MAX_ENERGY,
-      maxEnergy: MAX_ENERGY,
-      score: 0,
-      tagsLanded: 0,
-      eliminations: 0,
-      status: "active",
-      connectionStatus: "online",
-      pose: {
-        x: 0,
-        y: 0,
-        z: -4.2,
-        yaw: Math.PI,
-        calibrated: true,
-        updatedAt: now,
-      },
-      lastPulseAt: 0,
-      lastEnergyAt: now,
-    };
+    const bots = [
+      { id: "bot_1", name: "Target-01", color: "#00F0FF", x: 0, z: -3.2 },
+      { id: "bot_2", name: "Target-02", color: "#FF4D8D", x: 3.1, z: 1.8 },
+      { id: "bot_3", name: "Target-03", color: "#39FF9C", x: -3.1, z: 1.8 },
+    ];
+    for (const b of bots) {
+      players[b.id] = {
+        playerId: b.id,
+        username: b.name,
+        avatarColor: b.color,
+        isBot: true,
+        hp: MAX_HP,
+        maxHp: MAX_HP,
+        kills: 0,
+        gunId: "pistol",
+        status: "active",
+        connectionStatus: "online",
+        pose: {
+          x: b.x,
+          y: 0,
+          z: b.z,
+          yaw: 0,
+          calibrated: true,
+          updatedAt: now,
+        },
+        lastShotAt: 0,
+      };
+    }
   }
 
   const startEvent: MatchEvent = {
@@ -505,8 +505,10 @@ export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
     actorId: room.hostId,
     targetId: null,
     damageHp: 0,
-    damageShield: 0,
-    message: `${room.name} started (${room.mode.replace("_", " ")}).`,
+    message:
+      room.mode === "practice"
+        ? "Pick a gun, aim with your phone & eliminate all targets!"
+        : "Connected! Aim at friends and shoot to drop their HP to 0!",
     createdAt: now,
   };
 
@@ -515,13 +517,11 @@ export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
     roomCode: room.code,
     mode: room.mode,
     status: "active",
-    durationSeconds: durationSec,
+    durationSeconds: DEFAULT_MATCH_DURATION_SEC,
     startedAt: now,
-    endsAt: now + durationSec * 1000,
+    endsAt: now + DEFAULT_MATCH_DURATION_SEC * 1000,
     winnerId: null,
     players,
-    checkpoints: room.mode === "free_explore" ? defaultCheckpoints() : [],
-    placedObjects: [],
     events: [startEvent],
   };
 
@@ -568,93 +568,12 @@ export function updatePlayerPose(
   return cloneRoom(room);
 }
 
-export function placeARObjectInRoom(
-  code: string,
-  playerId: string,
-  obj: Omit<PlacedARObject, "id" | "placedBy" | "createdAt">
-): RoomData | null {
-  const store = getStore();
-  const room = store.rooms.get(code.trim().toUpperCase());
-  if (!room || !room.activeMatch) return null;
-
-  const now = Date.now();
-  const placed: PlacedARObject = {
-    id: `arobj_${now}_${Math.random().toString(36).slice(2, 6)}`,
-    kind: obj.kind,
-    x: Number(obj.x) || 0,
-    y: Number(obj.y) || 0,
-    z: Number(obj.z) || 0,
-    color: obj.color || "#00E5FF",
-    placedBy: playerId,
-    surfaceType: obj.surfaceType,
-    createdAt: now,
-  };
-
-  room.activeMatch.placedObjects = [
-    ...room.activeMatch.placedObjects.slice(-23),
-    placed,
-  ];
-  notifyRoom(room);
-  return cloneRoom(room);
-}
-
-export function claimCheckpointInRoom(
-  code: string,
-  playerId: string,
-  checkpointId: string
-): { ok: true; room: RoomData; points: number } | { ok: false; error: string } {
-  const store = getStore();
-  const room = store.rooms.get(code.trim().toUpperCase());
-  if (!room || !room.activeMatch) {
-    return { ok: false, error: "No active match found." };
-  }
-
-  const ps = room.activeMatch.players[playerId];
-  const cp = room.activeMatch.checkpoints.find((c) => c.id === checkpointId);
-  if (!ps || !cp) {
-    return { ok: false, error: "Checkpoint or player not found." };
-  }
-
-  if (cp.discoveredBy.includes(playerId)) {
-    return { ok: false, error: "Checkpoint already discovered." };
-  }
-
-  // Validate proximity on server (within 4.0m)
-  const dist = Math.hypot(ps.pose.x - cp.x, ps.pose.z - cp.z);
-  if (dist > 4.0) {
-    return {
-      ok: false,
-      error: `Move closer to ${cp.label} (${dist.toFixed(1)}m away).`,
-    };
-  }
-
-  const now = Date.now();
-  cp.discoveredBy.push(playerId);
-  ps.score += cp.points;
-
-  const evt: MatchEvent = {
-    id: `evt_cp_${now}`,
-    matchId: room.activeMatch.id,
-    eventType: "checkpoint",
-    actorId: playerId,
-    actorName: ps.username,
-    targetId: null,
-    damageHp: 0,
-    damageShield: 0,
-    message: `${ps.username} discovered ${cp.label} (+${cp.points} pts)!`,
-    createdAt: now,
-  };
-  room.activeMatch.events = [evt, ...room.activeMatch.events].slice(0, 40);
-  notifyRoom(room);
-
-  return { ok: true, room: cloneRoom(room), points: cp.points };
-}
-
-export function processServerTag(input: {
+export function processServerShot(input: {
   code: string;
   attackerId: string;
   targetId: string;
-}): { result: TagValidationResult; room?: RoomData } {
+  gunId?: GunId;
+}): { result: ShotValidationResult; room?: RoomData } {
   const store = getStore();
   const room = store.rooms.get(input.code.trim().toUpperCase());
   if (!room || !room.activeMatch) {
@@ -670,10 +589,11 @@ export function processServerTag(input: {
   const now = Date.now();
   tickRoomState(room, now);
 
-  const result = validateAndResolveTag({
+  const result = validateAndResolveShot({
     match: room.activeMatch,
     attackerId: input.attackerId,
     targetId: input.targetId,
+    gunId: input.gunId,
     now,
     skipLineOfSightCheck: room.mode === "practice",
   });

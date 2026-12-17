@@ -40,6 +40,7 @@ declare module "lucide-react" {
   export const Shield: LucideIcon;
   export const ShieldAlert: LucideIcon;
   export const ShieldCheck: LucideIcon;
+  export const Skull: LucideIcon;
   export const Smartphone: LucideIcon;
   export const Trophy: LucideIcon;
   export const User: LucideIcon;

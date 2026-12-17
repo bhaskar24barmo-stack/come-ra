@@ -6,17 +6,17 @@ import { usePathname } from "next/navigation";
 import {
   Crosshair,
   Home,
+  PlusCircle,
+  QrCode,
   Settings,
-  User,
-  Users,
   ArrowLeft,
 } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/", label: "Home", Icon: Home },
-  { href: "/play", label: "Play", Icon: Crosshair },
-  { href: "/friends", label: "Friends", Icon: Users },
-  { href: "/profile", label: "Profile", Icon: User },
+  { href: "/rooms/create", label: "Host", Icon: PlusCircle },
+  { href: "/rooms/join", label: "Join", Icon: QrCode },
+  { href: "/profile", label: "Guns", Icon: Crosshair },
   { href: "/settings", label: "Settings", Icon: Settings },
 ];
 

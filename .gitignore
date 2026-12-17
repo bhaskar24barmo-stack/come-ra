@@ -6,3 +6,5 @@ node_modules/
 *.tsbuildinfo
 next-env.d.ts
 .test-dist/
+android-apk/build/
+android-apk/debug.keystore

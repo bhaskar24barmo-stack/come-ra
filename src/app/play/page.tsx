@@ -2,102 +2,60 @@
 
 import React from "react";
 import Link from "next/link";
-import { Compass, Crosshair, Eye, Shield, Users } from "lucide-react";
+import { Crosshair, Eye, QrCode, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { GAME_MODE_INFO } from "@/lib/game/constants";
-import type { GameMode } from "@/lib/game/types";
-
-const MODE_CARDS: {
-  mode: GameMode;
-  href: string;
-  cta: string;
-  Icon: typeof Crosshair;
-  color: string;
-}[] = [
-  {
-    mode: "private_multiplayer",
-    href: "/rooms/create?mode=private_multiplayer",
-    cta: "Host Match",
-    Icon: Users,
-    color: "#7C5CFF",
-  },
-  {
-    mode: "free_explore",
-    href: "/arena/EXPLORE",
-    cta: "Launch Explore",
-    Icon: Compass,
-    color: "#00E5FF",
-  },
-  {
-    mode: "practice",
-    href: "/arena/PRACTICE",
-    cta: "Enter Practice",
-    Icon: Shield,
-    color: "#A3FFCB",
-  },
-  {
-    mode: "spectator",
-    href: "/rooms/join?role=spectator",
-    cta: "Spectate Room",
-    Icon: Eye,
-    color: "#FFB84D",
-  },
-];
 
 export default function PlayPage() {
   return (
-    <AppShell title="Select AR Mode" backHref="/">
-      <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-        Choose how you want to enter the BARMO augmented-reality arena.
-      </p>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {MODE_CARDS.map(({ mode, href, cta, Icon, color }) => {
-          const info = GAME_MODE_INFO[mode];
-          return (
-            <div key={mode} className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      display: "grid",
-                      placeItems: "center",
-                      background: `${color}22`,
-                      border: `1px solid ${color}55`,
-                    }}
-                  >
-                    <Icon size={20} color={color} />
-                  </div>
-                  <div>
-                    <strong style={{ fontSize: 16 }}>{info.title}</strong>
-                    <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      {info.subtitle}
-                    </div>
-                  </div>
-                </div>
-                <span className="badge-pill">{info.badge}</span>
-              </div>
-
-              <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.45 }}>
-                {info.description}
-              </p>
-
-              <div style={{ display: "flex", gap: 8 }}>
-                <Link href={href} className="btn btn-primary btn-sm" style={{ flex: 1 }}>
-                  {cta}
-                </Link>
-                {mode === "private_multiplayer" && (
-                  <Link href="/rooms/join" className="btn btn-sm">
-                    Join Room
-                  </Link>
-                )}
-              </div>
+    <AppShell title="Play Shooter" backHref="/">
+      <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Crosshair size={24} color="#39FF9C" />
+          <div>
+            <strong style={{ fontSize: 16 }}>Solo Target Shootout</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Move your phone to aim &amp; test all 4 guns
             </div>
-          );
-        })}
+          </div>
+        </div>
+        <Link href="/arena/PRACTICE" className="btn btn-primary btn-sm">
+          Play Solo Now
+        </Link>
+      </div>
+
+      <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Users size={24} color="#6D5BFF" />
+          <div>
+            <strong style={{ fontSize: 16 }}>Friends Shootout (2–6 Phones)</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Connect phones nearby &amp; battle until 0 HP
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Link href="/rooms/create" className="btn btn-primary btn-sm" style={{ flex: 1 }}>
+            Create Room
+          </Link>
+          <Link href="/rooms/join" className="btn btn-sm" style={{ flex: 1 }}>
+            <QrCode size={14} /> Join Room
+          </Link>
+        </div>
+      </div>
+
+      <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Eye size={24} color="#FF4D8D" />
+          <div>
+            <strong style={{ fontSize: 16 }}>Watch a Room</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Join an active match as spectator
+            </div>
+          </div>
+        </div>
+        <Link href="/rooms/join?role=spectator" className="btn btn-sm">
+          Spectate Room
+        </Link>
       </div>
     </AppShell>
   );

@@ -1,4 +1,8 @@
-import { getRoomByCode, subscribeToRoom } from "@/lib/server/store";
+import {
+  getRoomByCode,
+  loadRoomAsync,
+  subscribeToRoom,
+} from "@/lib/server/store";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +13,8 @@ export async function GET(
   const { code } = await context.params;
   const upper = code.trim().toUpperCase();
   const encoder = new TextEncoder();
+
+  await loadRoomAsync(upper);
 
   let unsubscribe: (() => void) | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -37,13 +43,14 @@ export async function GET(
       });
 
       heartbeat = setInterval(() => {
-        const latest = getRoomByCode(upper);
-        if (latest) {
-          send("room", { room: latest, serverTime: Date.now() });
-        } else {
-          send("ping", { t: Date.now() });
-        }
-      }, 2000);
+        void loadRoomAsync(upper).then((latest) => {
+          if (latest) {
+            send("room", { room: latest, serverTime: Date.now() });
+          } else {
+            send("ping", { t: Date.now() });
+          }
+        });
+      }, 1500);
 
       request.signal.addEventListener("abort", () => {
         if (unsubscribe) unsubscribe();

@@ -62,7 +62,6 @@ function JoinRoomContent() {
             username: profile.username,
             playerTag: profile.playerTag,
             avatarColor: profile.avatarColor,
-            level: profile.level,
           },
         }),
       });
@@ -74,7 +73,7 @@ function JoinRoomContent() {
       }
 
       setActiveRoomCode(data.room.code);
-      toast(`Joined ${data.room.name}`, "success");
+      toast(`Connected to ${data.room.name}!`, "success");
       router.push(`/rooms/${encodeURIComponent(data.room.code)}`);
     } catch {
       toast("Network error joining room", "error");
@@ -104,14 +103,14 @@ function JoinRoomContent() {
             className={`btn btn-sm ${role === "player" ? "btn-primary" : ""}`}
             onClick={() => setRole("player")}
           >
-            Join as Player
+            Play Together
           </button>
           <button
             type="button"
             className={`btn btn-sm ${role === "spectator" ? "btn-primary" : ""}`}
             onClick={() => setRole("spectator")}
           >
-            Join as Spectator
+            Spectate
           </button>
         </div>
 
@@ -123,7 +122,7 @@ function JoinRoomContent() {
             style={{ flex: 1 }}
             onClick={() => void joinByCode(code)}
           >
-            {joining ? "Joining..." : "Join Room"}
+            {joining ? "Connecting..." : "Join Room"}
           </button>
           <button
             type="button"
@@ -137,7 +136,7 @@ function JoinRoomContent() {
       </div>
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ fontSize: 16 }}>Public Active Rooms</h2>
+        <h2 style={{ fontSize: 16 }}>Open Rooms</h2>
         <button type="button" className="btn btn-sm" onClick={() => void loadRooms()}>
           <RefreshCw size={14} /> Refresh
         </button>
@@ -145,7 +144,7 @@ function JoinRoomContent() {
 
       {publicRooms.length === 0 ? (
         <div className="glass-card" style={{ textAlign: "center", color: "var(--muted)", fontSize: 13 }}>
-          No public rooms open right now. Create one or scan a friend&apos;s private QR invite.
+          No open public rooms. Ask your friend for their QR code or create one!
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -158,7 +157,7 @@ function JoinRoomContent() {
               <div>
                 <strong>{r.name}</strong>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  {r.code} · {r.mode.replace("_", " ")} · {r.members.length}/{r.maxPlayers} players
+                  {r.code} · {r.members.length}/{r.maxPlayers} connected
                 </div>
               </div>
               <button
@@ -189,7 +188,7 @@ function JoinRoomContent() {
 
 export default function JoinRoomPage() {
   return (
-    <AppShell title="Join Room" backHref="/play">
+    <AppShell title="Join Friend" backHref="/">
       <Suspense fallback={<div className="glass-card">Loading...</div>}>
         <JoinRoomContent />
       </Suspense>

@@ -1,12 +1,13 @@
 "use client";
 
-import React, { use, useEffect, useState } from "react";
+import React, { use, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Crown, LogOut, Play, Wifi } from "lucide-react";
+import { CheckCircle2, Crown, LogOut, Play, Users, Wifi } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useBarmo } from "@/components/BarmoProvider";
 import { QRCodeCard } from "@/components/rooms/QRCodeCard";
 import { RoomRealtimeClient } from "@/lib/multiplayer/sync";
+import { spatialAudio } from "@/lib/ar/audio";
 import type { ConnectionStatus, RoomData } from "@/lib/game/types";
 
 export default function RoomLobbyPage({
@@ -17,12 +18,13 @@ export default function RoomLobbyPage({
   const { code } = use(params);
   const upperCode = code.toUpperCase();
   const router = useRouter();
-  const { profile, toast, setActiveRoomCode } = useBarmo();
+  const { profile, settings, toast, setActiveRoomCode } = useBarmo();
 
   const [room, setRoom] = useState<RoomData | null>(null);
   const [loading, setLoading] = useState(true);
   const [conn, setConn] = useState<ConnectionStatus>("online");
   const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
+  const prevCountRef = useRef<number>(1);
 
   useEffect(() => {
     let active = true;
@@ -37,7 +39,6 @@ export default function RoomLobbyPage({
         const data = (await res.json()) as { room: RoomData };
         if (!active) return;
 
-        // Reconnect / ensure membership if not already present
         const isMember = data.room.members.some(
           (m) => m.playerId === profile.id
         );
@@ -57,7 +58,6 @@ export default function RoomLobbyPage({
                   username: profile.username,
                   playerTag: profile.playerTag,
                   avatarColor: profile.avatarColor,
-                  level: profile.level,
                 },
               }),
             }
@@ -94,7 +94,23 @@ export default function RoomLobbyPage({
     };
   }, [upperCode, profile, setActiveRoomCode]);
 
-  // Countdown tick & automatic entry into AR Arena
+  // Alert when a friend connects nearby in the lobby
+  useEffect(() => {
+    if (!room) return;
+    if (room.members.length > prevCountRef.current) {
+      const joined = room.members[room.members.length - 1];
+      if (joined && joined.playerId !== profile.id) {
+        spatialAudio.playTone({
+          type: "friend",
+          enabled: settings.soundEnabled,
+          volume: settings.volume,
+        });
+        toast(`${joined.username} connected! Ready to play together.`, "success");
+      }
+    }
+    prevCountRef.current = room.members.length;
+  }, [room, profile.id, settings.soundEnabled, settings.volume, toast]);
+
   useEffect(() => {
     if (!room) return;
     if (room.status === "active" && room.activeMatch) {
@@ -107,7 +123,6 @@ export default function RoomLobbyPage({
         const ms = Math.max(0, (room.countdownEndsAt ?? 0) - Date.now());
         setCountdownLeft(Math.ceil(ms / 1000));
         if (ms <= 0) {
-          // Trigger server tick
           void fetch(`/api/rooms/${encodeURIComponent(room.code)}`)
             .then((r) => r.json())
             .then((d: { room?: RoomData }) => {
@@ -163,12 +178,12 @@ export default function RoomLobbyPage({
       body: JSON.stringify({ action: "leave", playerId: profile.id }),
     });
     setActiveRoomCode(null);
-    router.push("/play");
+    router.push("/");
   };
 
   if (loading) {
     return (
-      <AppShell title={`Room ${upperCode}`} backHref="/play">
+      <AppShell title={`Room ${upperCode}`} backHref="/">
         <div className="glass-card">Connecting to room {upperCode}...</div>
       </AppShell>
     );
@@ -176,9 +191,9 @@ export default function RoomLobbyPage({
 
   if (!room) {
     return (
-      <AppShell title="Room Not Found" backHref="/play">
+      <AppShell title="Room Not Found" backHref="/">
         <div className="glass-card" style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 10 }}>
-          <strong>Room {upperCode} does not exist or has closed.</strong>
+          <strong>Room {upperCode} closed or not found.</strong>
           <button
             type="button"
             className="btn btn-primary"
@@ -187,7 +202,7 @@ export default function RoomLobbyPage({
               router.push("/rooms/join");
             }}
           >
-            Find Another Room
+            Join Another Room
           </button>
         </div>
       </AppShell>
@@ -196,11 +211,14 @@ export default function RoomLobbyPage({
 
   const isHost = room.hostId === profile.id;
   const me = room.members.find((m) => m.playerId === profile.id);
+  const friendsConnected = room.members.filter(
+    (m) => m.playerId !== profile.id && m.connectionStatus === "online"
+  );
 
   return (
     <AppShell
       title={room.name}
-      backHref="/play"
+      backHref="/"
       rightSlot={
         <span
           className={`badge-pill ${
@@ -211,39 +229,47 @@ export default function RoomLobbyPage({
         </span>
       }
     >
-      {/* QR Code Invite Card */}
+      {friendsConnected.length > 0 && (
+        <div
+          className="glass-card"
+          style={{
+            borderColor: "#39FF9C",
+            background: "rgba(10, 32, 24, 0.85)",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "10px 14px",
+            color: "#39FF9C",
+            fontWeight: 700,
+            fontSize: 13,
+          }}
+        >
+          <Users size={18} />
+          Friend connected nearby! Playing together with{" "}
+          {friendsConnected.map((f) => f.username).join(", ")}
+        </div>
+      )}
+
       <QRCodeCard code={room.code} />
 
-      {/* Countdown Banner */}
       {countdownLeft !== null && (
         <div
           className="glass-card hero-card"
           style={{ textAlign: "center", borderColor: "var(--cyan)" }}
         >
           <div style={{ fontSize: 12, color: "var(--mint)", fontWeight: 700 }}>
-            SYNCHRONIZING ARENA
+            GET YOUR GUNS READY
           </div>
           <div className="font-display" style={{ fontSize: 42, color: "var(--cyan)" }}>
             {countdownLeft}
           </div>
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            Launching AR viewport...
-          </div>
         </div>
       )}
 
-      {/* Room Roster */}
       <div className="glass-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <strong style={{ fontSize: 15 }}>
-            Squad Roster ({room.members.length}/{room.maxPlayers})
-          </strong>
-          <span className="badge-pill">{room.mode.replace("_", " ")}</span>
-        </div>
-
-        <div style={{ fontSize: 12, color: "var(--muted)" }}>
-          Spatial Anchor: {room.anchorLabel}
-        </div>
+        <strong style={{ fontSize: 15 }}>
+          Connected Players ({room.members.length}/{room.maxPlayers})
+        </strong>
 
         {room.members.map((m) => (
           <div
@@ -286,7 +312,7 @@ export default function RoomLobbyPage({
                   )}
                 </div>
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                  Lv {m.level} · {m.role} · {m.connectionStatus}
+                  {m.role} · {m.connectionStatus}
                 </div>
               </div>
             </div>
@@ -302,10 +328,9 @@ export default function RoomLobbyPage({
         ))}
       </div>
 
-      {/* Lobby Actions */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button type="button" className="btn" style={{ flex: 1 }} onClick={toggleReady}>
-          {me?.isReady ? "Unready" : "Mark Ready"}
+          {me?.isReady ? "Unready" : "Ready"}
         </button>
 
         {isHost && (
@@ -315,7 +340,7 @@ export default function RoomLobbyPage({
             style={{ flex: 1 }}
             onClick={startSession}
           >
-            <Play size={16} /> Start AR Session
+            <Play size={16} /> Start Shootout
           </button>
         )}
 

@@ -2,24 +2,22 @@ import { NextResponse } from "next/server";
 import { resolveActorId } from "@/lib/server/auth";
 import {
   beginLobbyCountdown,
-  claimCheckpointInRoom,
   enterSpectatorMode,
-  getRoomByCode,
   joinRoom,
   leaveRoom,
-  placeARObjectInRoom,
+  loadRoomAsync,
   resetPracticeOrRematch,
   toggleReady,
   updatePlayerPose,
 } from "@/lib/server/store";
-import type { PlacedARObject, SpatialPose } from "@/lib/game/types";
+import type { SpatialPose } from "@/lib/game/types";
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ code: string }> }
 ) {
   const { code } = await context.params;
-  const room = getRoomByCode(code);
+  const room = await loadRoomAsync(code);
   if (!room) {
     return NextResponse.json({ error: "Room not found." }, { status: 404 });
   }
@@ -39,8 +37,6 @@ export async function PATCH(
         | "ready"
         | "start"
         | "pose"
-        | "place_object"
-        | "claim_checkpoint"
         | "spectate"
         | "rematch";
       playerId?: string;
@@ -51,11 +47,8 @@ export async function PATCH(
         username?: string;
         playerTag?: string;
         avatarColor?: string;
-        level?: number;
       };
       pose?: SpatialPose;
-      object?: Omit<PlacedARObject, "id" | "placedBy" | "createdAt">;
-      checkpointId?: string;
     };
 
     const actor = await resolveActorId(
@@ -69,6 +62,8 @@ export async function PATCH(
       );
     }
 
+    await loadRoomAsync(code);
+
     switch (body.action) {
       case "join": {
         const res = joinRoom({
@@ -76,10 +71,9 @@ export async function PATCH(
           role: body.role,
           player: {
             playerId: actor.playerId,
-            username: (body.player?.username || "Operator").trim().slice(0, 24),
+            username: (body.player?.username || "Player").trim().slice(0, 24),
             playerTag: (body.player?.playerTag || "OPR-0001").trim(),
-            avatarColor: body.player?.avatarColor || "#00E5FF",
-            level: Math.max(1, Number(body.player?.level) || 1),
+            avatarColor: body.player?.avatarColor || "#00F0FF",
           },
         });
         if (!res.ok) {
@@ -114,26 +108,6 @@ export async function PATCH(
           return NextResponse.json({ error: "Room not found." }, { status: 404 });
         }
         return NextResponse.json({ room, serverTime: Date.now() });
-      }
-      case "place_object": {
-        if (!body.object) {
-          return NextResponse.json({ error: "Missing object." }, { status: 400 });
-        }
-        const room = placeARObjectInRoom(code, actor.playerId, body.object);
-        if (!room) {
-          return NextResponse.json({ error: "Active match not found." }, { status: 404 });
-        }
-        return NextResponse.json({ room });
-      }
-      case "claim_checkpoint": {
-        if (!body.checkpointId) {
-          return NextResponse.json({ error: "Missing checkpointId." }, { status: 400 });
-        }
-        const res = claimCheckpointInRoom(code, actor.playerId, body.checkpointId);
-        if (!res.ok) {
-          return NextResponse.json({ error: res.error }, { status: 400 });
-        }
-        return NextResponse.json({ room: res.room, points: res.points });
       }
       case "spectate": {
         const room = enterSpectatorMode(code, actor.playerId);

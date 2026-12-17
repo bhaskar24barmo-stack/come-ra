@@ -24,9 +24,8 @@ export default function ArenaPage({
 
     const bootstrap = async () => {
       try {
-        // Instant solo modes: PRACTICE or EXPLORE
-        if (upperCode === "PRACTICE" || upperCode === "EXPLORE") {
-          const mode = upperCode === "PRACTICE" ? "practice" : "free_explore";
+        // Instant Solo Shootout vs 3 moving targets
+        if (upperCode === "PRACTICE" || upperCode === "SOLO") {
           const createRes = await fetch("/api/rooms", {
             method: "POST",
             headers: {
@@ -34,25 +33,21 @@ export default function ArenaPage({
               "x-barmo-player-id": profile.id,
             },
             body: JSON.stringify({
-              name:
-                mode === "practice"
-                  ? "Practice Range"
-                  : "Free Explore AR",
-              mode,
+              name: "Solo Shootout",
+              mode: "practice",
               isPrivate: true,
-              maxPlayers: mode === "practice" ? 2 : 6,
+              maxPlayers: 2,
               host: {
                 playerId: profile.id,
                 username: profile.username,
                 playerTag: profile.playerTag,
                 avatarColor: profile.avatarColor,
-                level: profile.level,
               },
             }),
           });
           const created = (await createRes.json()) as { room?: RoomData };
           if (!createRes.ok || !created.room) {
-            throw new Error("Could not initialize solo AR session.");
+            throw new Error("Could not start solo match.");
           }
 
           await fetch(`/api/rooms/${encodeURIComponent(created.room.code)}`, {
@@ -72,7 +67,6 @@ export default function ArenaPage({
           return;
         }
 
-        // Multiplayer room lookup & reconnection check
         const res = await fetch(`/api/rooms/${encodeURIComponent(upperCode)}`);
         if (!res.ok) {
           throw new Error(`Room ${upperCode} not found.`);
@@ -80,7 +74,6 @@ export default function ArenaPage({
         const data = (await res.json()) as { room: RoomData };
         let current = data.room;
 
-        // Reconnect member if needed
         if (!current.members.some((m) => m.playerId === profile.id)) {
           const joinRes = await fetch(
             `/api/rooms/${encodeURIComponent(upperCode)}`,
@@ -97,7 +90,6 @@ export default function ArenaPage({
                   username: profile.username,
                   playerTag: profile.playerTag,
                   avatarColor: profile.avatarColor,
-                  level: profile.level,
                 },
               }),
             }
@@ -145,14 +137,14 @@ export default function ArenaPage({
     return (
       <div className="app-frame" style={{ justifyContent: "center", padding: 24 }}>
         <div className="glass-card" style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2>Arena Unavailable</h2>
+          <h2>Room Unavailable</h2>
           <p style={{ margin: 0, color: "var(--muted)" }}>{error}</p>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => router.push("/play")}
+            onClick={() => router.push("/")}
           >
-            Back to Modes
+            Back Home
           </button>
         </div>
       </div>
@@ -163,7 +155,7 @@ export default function ArenaPage({
     return (
       <div className="app-frame" style={{ justifyContent: "center", padding: 24 }}>
         <div className="glass-card" style={{ textAlign: "center" }}>
-          Initializing BARMO AR Arena...
+          Loading Shooter...
         </div>
       </div>
     );
@@ -173,8 +165,8 @@ export default function ArenaPage({
     <ARViewport
       initialRoom={room}
       onExit={() => {
-        if (upperCode === "PRACTICE" || upperCode === "EXPLORE") {
-          router.push("/play");
+        if (upperCode === "PRACTICE" || upperCode === "SOLO") {
+          router.push("/");
         } else {
           router.push(`/rooms/${encodeURIComponent(room.code)}`);
         }

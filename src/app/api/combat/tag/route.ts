@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveActorId } from "@/lib/server/auth";
-import { processServerTag } from "@/lib/server/store";
+import { loadRoomAsync, processServerShot } from "@/lib/server/store";
+import type { GunId } from "@/lib/game/types";
 
 export async function POST(request: Request) {
   try {
@@ -8,6 +9,7 @@ export async function POST(request: Request) {
       roomCode?: string;
       attackerId?: string;
       targetId?: string;
+      gunId?: GunId;
     };
 
     const actor = await resolveActorId(request, body.attackerId);
@@ -25,10 +27,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const { result, room } = processServerTag({
+    await loadRoomAsync(body.roomCode);
+
+    const { result, room } = processServerShot({
       code: body.roomCode,
       attackerId: actor.playerId,
       targetId: body.targetId,
+      gunId: body.gunId,
     });
 
     if (!result.ok) {
@@ -40,17 +45,18 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      damageShield: result.damageShield,
+      gunId: result.gunId,
       damageHp: result.damageHp,
-      eliminated: result.eliminated,
+      died: result.died,
       matchFinished: result.matchFinished,
       winnerId: result.winnerId,
+      callout: result.callout,
       event: result.event,
       room,
     });
   } catch {
     return NextResponse.json(
-      { error: "Invalid tag payload." },
+      { error: "Invalid shot payload." },
       { status: 400 }
     );
   }

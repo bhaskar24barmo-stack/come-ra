@@ -1,21 +1,27 @@
-export type GameMode =
-  | "free_explore"
-  | "private_multiplayer"
-  | "practice"
-  | "spectator";
+export type GameMode = "private_multiplayer" | "practice" | "spectator";
+
+export type GunId = "pistol" | "smg" | "shotgun" | "sniper";
 
 export type ConnectionStatus = "online" | "reconnecting" | "offline";
 
-export type PlayerCombatStatus =
-  | "lobby"
-  | "calibrating"
-  | "active"
-  | "eliminated"
-  | "spectating";
+export type PlayerCombatStatus = "active" | "dead" | "spectating";
 
 export type ARTrackingMode = "webxr-ar" | "camera-preview" | "3d-fallback";
 
-export type GraphicsQuality = "Low" | "Medium" | "High";
+export type GraphicsQuality = "Smooth" | "Ultra";
+
+export interface GunSpec {
+  id: GunId;
+  name: string;
+  tag: string;
+  damage: number;
+  cooldownMs: number;
+  maxRange: number;
+  coneCos: number;
+  magSize: number;
+  reloadMs: number;
+  color: string;
+}
 
 export interface SpatialPose {
   x: number;
@@ -40,15 +46,8 @@ export interface PlayerProfile {
   id: string;
   username: string;
   playerTag: string;
-  bio: string;
   avatarColor: string;
-  avatarVisor: string;
-  level: number;
-  xp: number;
-  totalScore: number;
-  matchesPlayed: number;
-  matchesWon: number;
-  tagsLanded: number;
+  favoriteGun: GunId;
 }
 
 export interface RoomMember {
@@ -56,7 +55,6 @@ export interface RoomMember {
   username: string;
   playerTag: string;
   avatarColor: string;
-  level: number;
   role: "player" | "spectator";
   isReady: boolean;
   isCalibrated: boolean;
@@ -68,62 +66,28 @@ export interface RoomPlayerState {
   playerId: string;
   username: string;
   avatarColor: string;
-  level: number;
+  isBot?: boolean;
   hp: number;
   maxHp: number;
-  shield: number;
-  maxShield: number;
-  energy: number;
-  maxEnergy: number;
-  score: number;
-  tagsLanded: number;
-  eliminations: number;
+  kills: number;
+  gunId: GunId;
   status: PlayerCombatStatus;
   connectionStatus: ConnectionStatus;
   pose: SpatialPose;
-  lastPulseAt: number;
-  lastEnergyAt: number;
-}
-
-export interface PlacedARObject {
-  id: string;
-  kind: "beacon" | "pylon" | "orb" | "prism";
-  x: number;
-  y: number;
-  z: number;
-  color: string;
-  placedBy: string;
-  surfaceType: "horizontal" | "vertical" | "ground-plane";
-  createdAt: number;
-}
-
-export interface VirtualCheckpoint {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-  z: number;
-  points: number;
-  discoveredBy: string[];
+  lastShotAt: number;
 }
 
 export interface MatchEvent {
   id: string;
   matchId: string;
-  eventType:
-    | "match_start"
-    | "tag_hit"
-    | "shield_break"
-    | "elimination"
-    | "checkpoint"
-    | "calibration"
-    | "match_end";
+  eventType: "match_start" | "shot_hit" | "player_died" | "match_end";
   actorId: string | null;
   actorName?: string;
   targetId: string | null;
   targetName?: string;
+  gunId?: GunId;
   damageHp: number;
-  damageShield: number;
+  callout?: string;
   message: string;
   createdAt: number;
 }
@@ -138,8 +102,6 @@ export interface MatchState {
   endsAt: number;
   winnerId: string | null;
   players: Record<string, RoomPlayerState>;
-  checkpoints: VirtualCheckpoint[];
-  placedObjects: PlacedARObject[];
   events: MatchEvent[];
 }
 
@@ -159,28 +121,10 @@ export interface RoomData {
   createdAt: number;
 }
 
-export interface FriendItem {
-  id: string;
-  username: string;
-  playerTag: string;
-  avatarColor: string;
-  level: number;
-  status: "accepted" | "pending_in" | "pending_out";
-  online: boolean;
-}
-
 export interface UserSettings {
   soundEnabled: boolean;
   hapticsEnabled: boolean;
-  arHintsEnabled: boolean;
   reducedMotion: boolean;
   volume: number;
   quality: GraphicsQuality;
-}
-
-export interface AchievementDef {
-  key: string;
-  title: string;
-  description: string;
-  xpReward: number;
 }

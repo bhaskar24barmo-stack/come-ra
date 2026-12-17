@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { createRoom, listPublicRooms, upsertProfile } from "@/lib/server/store";
+import { createRoom, listPublicRoomsAsync } from "@/lib/server/store";
 import { resolveActorId } from "@/lib/server/auth";
 import type { GameMode } from "@/lib/game/types";
 
 export async function GET() {
   return NextResponse.json({
-    rooms: listPublicRooms(),
+    rooms: await listPublicRoomsAsync(),
   });
 }
 
@@ -22,7 +22,6 @@ export async function POST(request: Request) {
         username?: string;
         playerTag?: string;
         avatarColor?: string;
-        level?: number;
       };
     };
 
@@ -36,23 +35,7 @@ export async function POST(request: Request) {
 
     const username = (body.host?.username || "Operator").trim().slice(0, 24);
     const playerTag = (body.host?.playerTag || "OPR-0001").trim().slice(0, 16);
-    const avatarColor = body.host?.avatarColor || "#7C5CFF";
-    const level = Math.max(1, Number(body.host?.level) || 1);
-
-    upsertProfile({
-      id: actor.playerId,
-      username,
-      playerTag,
-      bio: "BARMO AR Operator",
-      avatarColor,
-      avatarVisor: "cyan",
-      level,
-      xp: 0,
-      totalScore: 0,
-      matchesPlayed: 0,
-      matchesWon: 0,
-      tagsLanded: 0,
-    });
+    const avatarColor = body.host?.avatarColor || "#6D5BFF";
 
     const room = createRoom({
       name: body.name || "BARMO AR Arena",
@@ -65,7 +48,6 @@ export async function POST(request: Request) {
         username,
         playerTag,
         avatarColor,
-        level,
       },
     });
 

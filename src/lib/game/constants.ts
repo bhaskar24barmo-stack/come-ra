@@ -1,105 +1,76 @@
-import type { AchievementDef, GameMode } from "./types";
+import type { GunId, GunSpec } from "./types";
 
 export const MAX_ROOM_PLAYERS = 6;
 export const DEFAULT_MATCH_DURATION_SEC = 180;
-export const LOBBY_COUNTDOWN_MS = 3500;
-
+export const LOBBY_COUNTDOWN_MS = 2500;
 export const MAX_HP = 100;
-export const MAX_SHIELD = 50;
-export const MAX_ENERGY = 100;
-export const PULSE_ENERGY_COST = 25;
-export const PULSE_COOLDOWN_MS = 900;
-export const PULSE_BASE_DAMAGE = 25;
-export const PULSE_MAX_RANGE_METERS = 25;
-export const PULSE_CONE_COS_THRESHOLD = 0.72; // ~44 deg half-angle cone tolerance for AR aiming
-export const ENERGY_REGEN_PER_SEC = 12;
 
-export const AVATAR_COLORS = [
-  "#7C5CFF",
-  "#00E5FF",
-  "#A3FFCB",
-  "#FF5C9E",
+export const PLAYER_COLORS = [
+  "#00F0FF",
+  "#FF4D8D",
+  "#39FF9C",
+  "#6D5BFF",
   "#FFB84D",
-  "#5CE1E6",
+  "#FF6B35",
 ] as const;
 
-export const AVATAR_VISORS = ["cyan", "violet", "emerald", "solar"] as const;
-
-export const GAME_MODE_INFO: Record<
-  GameMode,
-  {
-    title: string;
-    subtitle: string;
-    description: string;
-    badge: string;
-  }
-> = {
-  private_multiplayer: {
-    title: "Private Multiplayer",
-    subtitle: "2–6 Players · Energy Tag",
-    description:
-      "Invite up to five friends into a shared outdoor AR arena. Calibrate floor origin and fire virtual energy pulses at digital avatars.",
-    badge: "MULTIPLAYER",
+export const GUNS: Record<GunId, GunSpec> = {
+  pistol: {
+    id: "pistol",
+    name: "Pulse Pistol",
+    tag: "SIDEARM",
+    damage: 25,
+    cooldownMs: 320,
+    maxRange: 28,
+    coneCos: 0.74,
+    magSize: 12,
+    reloadMs: 1100,
+    color: "#00F0FF",
   },
-  free_explore: {
-    title: "Free Explore",
-    subtitle: "Shared AR Sandbox",
-    description:
-      "Walk around your real surroundings, see friends' 3D avatars, place virtual beacons on surfaces, and discover holographic checkpoints.",
-    badge: "EXPLORE",
+  smg: {
+    id: "smg",
+    name: "Neon SMG",
+    tag: "RAPID",
+    damage: 14,
+    cooldownMs: 130,
+    maxRange: 22,
+    coneCos: 0.7,
+    magSize: 28,
+    reloadMs: 1300,
+    color: "#39FF9C",
   },
-  practice: {
-    title: "Practice Range",
-    subtitle: "Solo AR Training",
-    description:
-      "Test camera permissions, WebXR surface detection, object placement, spatial calibration, and energy pulses against holographic drones.",
-    badge: "SOLO",
+  shotgun: {
+    id: "shotgun",
+    name: "Scatter Blaster",
+    tag: "CLOSE",
+    damage: 50,
+    cooldownMs: 760,
+    maxRange: 14,
+    coneCos: 0.62,
+    magSize: 6,
+    reloadMs: 1500,
+    color: "#FFB84D",
   },
-  spectator: {
-    title: "Spectator View",
-    subtitle: "Live Match Observer",
-    description:
-      "Join an active room as an observer or stay in-arena after elimination to track remaining players' HP, shields, and mini-map positions.",
-    badge: "SPECTATE",
+  sniper: {
+    id: "sniper",
+    name: "Rail Sniper",
+    tag: "HEAVY",
+    damage: 75,
+    cooldownMs: 1050,
+    maxRange: 45,
+    coneCos: 0.85,
+    magSize: 4,
+    reloadMs: 1700,
+    color: "#FF4D8D",
   },
 };
 
-export const ACHIEVEMENTS_CATALOG: AchievementDef[] = [
-  {
-    key: "first_calibration",
-    title: "Spatial Link",
-    description: "Calibrate your shared AR origin marker.",
-    xpReward: 50,
-  },
-  {
-    key: "first_tag",
-    title: "Pulse Striker",
-    description: "Land your first server-validated virtual energy tag.",
-    xpReward: 75,
-  },
-  {
-    key: "room_host",
-    title: "Squad Commander",
-    description: "Create a multiplayer AR room.",
-    xpReward: 50,
-  },
-  {
-    key: "checkpoint_scout",
-    title: "Horizon Scout",
-    description: "Discover a virtual checkpoint in Free Explore.",
-    xpReward: 60,
-  },
-  {
-    key: "arena_victor",
-    title: "Apex Operator",
-    description: "Win a Private Multiplayer energy-tag match.",
-    xpReward: 150,
-  },
+export const GUN_LIST: GunSpec[] = [
+  GUNS.pistol,
+  GUNS.smg,
+  GUNS.shotgun,
+  GUNS.sniper,
 ];
-
-export function xpForNextLevel(level: number): number {
-  return 100 + level * 75;
-}
 
 export function generateRoomCode(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

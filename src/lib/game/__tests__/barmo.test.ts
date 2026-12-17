@@ -6,38 +6,36 @@ import {
   localToSharedPose,
   sharedToLocalPose,
 } from "../../ar/calibration";
-import { validateAndResolveTag } from "../combat";
+import { validateAndResolveShot } from "../combat";
+import { GUNS } from "../constants";
 import {
   beginLobbyCountdown,
-  claimCheckpointInRoom,
   createRoom,
   joinRoom,
   leaveRoom,
-  processServerTag,
   startActiveMatch,
-  updatePlayerPose,
 } from "../../server/store";
 
 test("Spatial calibration aligns two phones with different local origins and yaws", () => {
-  // Phone A stands at marker facing +X (local yaw = -PI/2)
   const calA = createCalibrationFromLocalPose({ x: 2, y: 0, z: 5, yaw: -Math.PI / 2 });
   const sharedA = localToSharedPose({ x: 2, y: 0, z: 5, yaw: -Math.PI / 2 }, calA);
   assert.equal(Math.round(sharedA.x), 0);
   assert.equal(Math.round(sharedA.z), 0);
   assert.equal(sharedA.calibrated, true);
 
-  // Phone B stands 3m forward in shared -Z from Phone A's perspective
   const calB = createCalibrationFromLocalPose({ x: -1, y: 0, z: 1, yaw: 0 });
   const sharedB = localToSharedPose({ x: -1, y: 0, z: -2, yaw: 0 }, calB);
   assert.ok(Math.abs(sharedB.x) < 0.001);
   assert.ok(Math.abs(sharedB.z - -3) < 0.001);
 
-  // Round-trip shared -> local for Phone A
   const backToA = sharedToLocalPose(sharedB, calA);
   assert.ok(Number.isFinite(backToA.x) && Number.isFinite(backToA.z));
 
-  // Pose interpolation moves smoothly
-  const lerped = lerpSpatialPose({ x: 0, y: 0, z: 0, yaw: 0 }, { x: 10, y: 0, z: 0, yaw: 1 }, 0.5);
+  const lerped = lerpSpatialPose(
+    { x: 0, y: 0, z: 0, yaw: 0 },
+    { x: 10, y: 0, z: 0, yaw: 1 },
+    0.5
+  );
   assert.equal(lerped.x, 5);
   assert.equal(lerped.yaw, 0.5);
 });
@@ -47,11 +45,10 @@ test("Multiplayer room enforces max 6 players, disconnection, and reconnection",
     playerId: "p_host",
     username: "Host",
     playerTag: "OPR-1001",
-    avatarColor: "#7C5CFF",
-    level: 2,
+    avatarColor: "#00F0FF",
   };
   const room = createRoom({
-    name: "Test Squad",
+    name: "Shootout Squad",
     mode: "private_multiplayer",
     isPrivate: true,
     maxPlayers: 6,
@@ -67,27 +64,23 @@ test("Multiplayer room enforces max 6 players, disconnection, and reconnection",
         playerId: `p_${i}`,
         username: `Player${i}`,
         playerTag: `OPR-100${i}`,
-        avatarColor: "#00E5FF",
-        level: 1,
+        avatarColor: "#FF4D8D",
       },
     });
     assert.equal(res.ok, true);
   }
 
-  // 7th player must be rejected
   const seventh = joinRoom({
     code: room.code,
     player: {
       playerId: "p_7",
       username: "Overflow",
       playerTag: "OPR-9999",
-      avatarColor: "#FF5C9E",
-      level: 1,
+      avatarColor: "#39FF9C",
     },
   });
   assert.equal(seventh.ok, false);
 
-  // Player 2 leaves, then reconnects
   const afterLeave = leaveRoom(room.code, "p_2");
   assert.equal(afterLeave?.members.length, 5);
 
@@ -97,8 +90,7 @@ test("Multiplayer room enforces max 6 players, disconnection, and reconnection",
       playerId: "p_2",
       username: "Player2",
       playerTag: "OPR-1002",
-      avatarColor: "#00E5FF",
-      level: 1,
+      avatarColor: "#FF4D8D",
     },
   });
   assert.equal(reconnected.ok, true);
@@ -107,9 +99,9 @@ test("Multiplayer room enforces max 6 players, disconnection, and reconnection",
   }
 });
 
-test("Server-authoritative energy tag validates range, shield damage, cooldown, and elimination", () => {
+test("Server-authoritative gun combat reduces HP by weapon damage until player dies", () => {
   const room = createRoom({
-    name: "Combat Validation",
+    name: "Gun Fight",
     mode: "private_multiplayer",
     isPrivate: true,
     maxPlayers: 2,
@@ -117,115 +109,85 @@ test("Server-authoritative energy tag validates range, shield damage, cooldown, 
       playerId: "alice",
       username: "Alice",
       playerTag: "OPR-1111",
-      avatarColor: "#7C5CFF",
-      level: 3,
+      avatarColor: "#00F0FF",
     },
   });
-  joinRoom({
+  const joined = joinRoom({
     code: room.code,
     player: {
       playerId: "bob",
       username: "Bob",
       playerTag: "OPR-2222",
-      avatarColor: "#00E5FF",
-      level: 2,
+      avatarColor: "#FF4D8D",
     },
   });
+  assert.equal(joined.ok, true);
 
   const cd = beginLobbyCountdown(room.code, "alice");
   assert.equal(cd.ok, true);
 
-  // Start match directly for deterministic test
-  updatePlayerPose(room.code, "alice", {
+  const match = startActiveMatch(
+    joined.ok ? joined.room : room,
+    Date.now()
+  );
+
+  match.players["alice"].pose = {
     x: 0,
     y: 0,
     z: 0,
     yaw: 0,
     calibrated: true,
-    updatedAt: Date.now(),
-  });
-  const startedRoom = startActiveMatch(
-    { ...room, members: (joinRoom({ code: room.code, player: { playerId: "alice", username: "Alice", playerTag: "OPR-1111", avatarColor: "#7C5CFF", level: 3 } }) as { ok: true; room: typeof room }).room.members },
-    Date.now()
-  );
-
-  // Position Alice facing -Z at (0,0,0) and Bob directly in front at (0,0,-3)
-  startedRoom.players["alice"].pose = { x: 0, y: 0, z: 0, yaw: 0, calibrated: true, updatedAt: 1000 };
-  startedRoom.players["bob"].pose = { x: 0, y: 0, z: -3, yaw: Math.PI, calibrated: true, updatedAt: 1000 };
+    updatedAt: 1000,
+  };
+  match.players["bob"].pose = {
+    x: 0,
+    y: 0,
+    z: -4,
+    yaw: Math.PI,
+    calibrated: true,
+    updatedAt: 1000,
+  };
 
   const t0 = 10_000;
-  // Hit 1: damages 25 shield (50 -> 25)
-  const hit1 = validateAndResolveTag({
-    match: startedRoom,
+  // Shot 1 with Rail Sniper (75 DMG): 100 HP -> 25 HP
+  const shot1 = validateAndResolveShot({
+    match,
     attackerId: "alice",
     targetId: "bob",
+    gunId: "sniper",
     now: t0,
   });
-  assert.equal(hit1.ok, true);
-  if (hit1.ok) {
-    assert.equal(hit1.damageShield, 25);
-    assert.equal(hit1.damageHp, 0);
-    assert.equal(hit1.target.shield, 25);
-    assert.equal(hit1.target.hp, 100);
+  assert.equal(shot1.ok, true);
+  if (shot1.ok) {
+    assert.equal(shot1.damageHp, GUNS.sniper.damage);
+    assert.equal(shot1.target.hp, 25);
+    assert.equal(shot1.died, false);
   }
 
-  // Immediate spam during cooldown must be rejected
-  const spam = validateAndResolveTag({
-    match: startedRoom,
+  // Cooldown spam must be rejected
+  const spam = validateAndResolveShot({
+    match,
     attackerId: "alice",
     targetId: "bob",
+    gunId: "sniper",
     now: t0 + 200,
   });
   assert.equal(spam.ok, false);
 
-  // Out-of-cone shot must be rejected
-  startedRoom.players["alice"].pose.yaw = Math.PI; // Facing away (+Z)
-  const miss = validateAndResolveTag({
-    match: startedRoom,
+  // Shot 2 with Pulse Pistol (25 DMG): 25 HP -> 0 HP -> Bob dies & Alice wins!
+  const shot2 = validateAndResolveShot({
+    match,
     attackerId: "alice",
     targetId: "bob",
-    now: t0 + 2000,
+    gunId: "pistol",
+    now: t0 + 1500,
   });
-  assert.equal(miss.ok, false);
-
-  // Self-tag must be rejected
-  const selfTag = validateAndResolveTag({
-    match: startedRoom,
-    attackerId: "alice",
-    targetId: "alice",
-    now: t0 + 3000,
-  });
-  assert.equal(selfTag.ok, false);
-});
-
-test("Free Explore checkpoint discovery requires proximity and rejects combat tags", () => {
-  const room = createRoom({
-    name: "Explore Arena",
-    mode: "free_explore",
-    isPrivate: true,
-    maxPlayers: 4,
-    host: {
-      playerId: "scout",
-      username: "Scout",
-      playerTag: "OPR-3333",
-      avatarColor: "#A3FFCB",
-      level: 1,
-    },
-  });
-
-  // Initialize active match via store
-  const started = processServerTag({ code: room.code, attackerId: "scout", targetId: "none" });
-  assert.equal(started.result.ok, false);
-
-  // Claim checkpoint when too far vs close
-  updatePlayerPose(room.code, "scout", {
-    x: 0,
-    y: 0,
-    z: 0,
-    yaw: 0,
-    calibrated: true,
-    updatedAt: Date.now(),
-  });
-  const farRes = claimCheckpointInRoom(room.code, "scout", "cp_north");
-  assert.equal(farRes.ok, false);
+  assert.equal(shot2.ok, true);
+  if (shot2.ok) {
+    assert.equal(shot2.target.hp, 0);
+    assert.equal(shot2.died, true);
+    assert.equal(shot2.target.status, "dead");
+    assert.equal(shot2.matchFinished, true);
+    assert.equal(shot2.winnerId, "alice");
+  }
 });
