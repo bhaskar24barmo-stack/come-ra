@@ -7,6 +7,7 @@ export interface SyncCallbacks {
   onRoomUpdate: (room: RoomData) => void;
   onConnectionChange: (status: ConnectionStatus, latencyMs: number | null) => void;
   onRemotePose?: (playerId: string, pose: SpatialPose) => void;
+  onTaunt?: (fromName: string, text: string) => void;
 }
 
 /**
@@ -94,6 +95,12 @@ export class RoomRealtimeClient {
           this.callbacks.onRoomUpdate(p.room);
         }
       })
+      .on("broadcast", { event: "taunt" }, ({ payload }) => {
+        const p = payload as { playerId?: string; fromName?: string; text?: string };
+        if (p?.playerId !== this.playerId && p?.fromName && p?.text) {
+          this.callbacks.onTaunt?.(p.fromName, p.text);
+        }
+      })
       .subscribe();
     this.channel = channel;
   }
@@ -104,6 +111,15 @@ export class RoomRealtimeClient {
       type: "broadcast",
       event: "room_sync",
       payload: { room },
+    });
+  }
+
+  public sendTaunt(fromName: string, text: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: "broadcast",
+      event: "taunt",
+      payload: { playerId: this.playerId, fromName, text },
     });
   }
 

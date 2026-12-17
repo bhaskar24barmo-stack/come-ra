@@ -56,6 +56,7 @@ export function ArenaHUD({
   hitMarkerAt,
   lastHitText,
   shotAlertText,
+  tauntBanner,
   damageFlashAt,
   lastDamageTaken,
   lastAttackerName,
@@ -65,6 +66,7 @@ export function ArenaHUD({
   onReload,
   onTriggerDown,
   onTriggerUp,
+  onSendTaunt,
   onForceHorizontal,
   onRematch,
   onExit,
@@ -90,6 +92,7 @@ export function ArenaHUD({
   hitMarkerAt: number;
   lastHitText: string | null;
   shotAlertText: string | null;
+  tauntBanner: { fromName: string; text: string } | null;
   damageFlashAt: number;
   lastDamageTaken: number;
   lastAttackerName: string | null;
@@ -99,6 +102,7 @@ export function ArenaHUD({
   onReload: () => void;
   onTriggerDown: () => void;
   onTriggerUp: () => void;
+  onSendTaunt: (text: string) => void;
   onForceHorizontal: () => void;
   onRematch: () => void;
   onExit: () => void;
@@ -278,7 +282,7 @@ export function ArenaHUD({
         </div>
       )}
 
-      {/* SNIPER / ADS SCOPE LENS */}
+      {/* SNIPER / ADS TACTICAL SCOPE LENS WITH MIL-DOT RETICLE */}
       {isScoped && (
         <div
           style={{
@@ -286,11 +290,74 @@ export function ArenaHUD({
             inset: 0,
             background:
               selectedGun === "sniper"
-                ? "radial-gradient(circle at 50% 48%, transparent 25%, rgba(3,5,14,0.92) 48%)"
-                : "radial-gradient(circle at 50% 48%, transparent 45%, rgba(3,5,14,0.55) 85%)",
+                ? "radial-gradient(circle at 50% 50%, transparent 28%, rgba(2,4,12,0.94) 50%)"
+                : "radial-gradient(circle at 50% 50%, transparent 45%, rgba(3,5,14,0.58) 85%)",
             pointerEvents: "none",
+            zIndex: 15,
           }}
-        />
+        >
+          {selectedGun === "sniper" && (
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.7 }}
+            >
+              <line x1="20" y1="50" x2="46" y2="50" stroke={gun.color} strokeWidth="0.25" />
+              <line x1="54" y1="50" x2="80" y2="50" stroke={gun.color} strokeWidth="0.25" />
+              <line x1="50" y1="15" x2="50" y2="44" stroke={gun.color} strokeWidth="0.25" />
+              <line x1="50" y1="56" x2="50" y2="85" stroke={gun.color} strokeWidth="0.25" />
+              {[36, 41, 59, 64].map((p) => (
+                <circle key={p} cx={p} cy="50" r="0.55" fill={gun.color} />
+              ))}
+              {[32, 38, 62, 68].map((p) => (
+                <circle key={`v_${p}`} cx="50" cy={p} r="0.55" fill={gun.color} />
+              ))}
+            </svg>
+          )}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 72,
+              left: "50%",
+              transform: "translateX(-50%)",
+              fontSize: 10,
+              fontWeight: 900,
+              letterSpacing: 1.5,
+              color: gun.color,
+              background: "rgba(4, 7, 16, 0.8)",
+              border: `1px solid ${gun.color}66`,
+              borderRadius: 999,
+              padding: "2px 10px",
+            }}
+          >
+            {selectedGun === "sniper" ? "1.55× OPTIC" : "1.25× ADS"}
+          </div>
+        </div>
+      )}
+
+      {/* INCOMING TAUNT CALLOUT TOAST */}
+      {tauntBanner && (
+        <div
+          style={{
+            position: "absolute",
+            top: 52,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 29,
+            background: "rgba(12, 18, 38, 0.92)",
+            border: "1.5px solid #00F0FF",
+            borderRadius: 999,
+            padding: "5px 15px",
+            fontSize: 12,
+            fontWeight: 900,
+            color: "#fff",
+            boxShadow: "0 0 24px rgba(0, 240, 255, 0.45)",
+            animation: "streakPop 0.25s ease-out",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {tauntBanner.fromName.toUpperCase()}: {tauntBanner.text}
+        </div>
       )}
 
       {/* TOP BAR */}
@@ -332,6 +399,20 @@ export function ArenaHUD({
             >
               ⏱ {mm}:{ss} · {aliveEnemies.length} ENEMIES · {localState?.kills ?? 0} ELIMS
             </span>
+
+            {(localState?.kills ?? 0) >= 2 && (
+              <span
+                className="badge-pill"
+                style={{
+                  background: "rgba(255, 184, 77, 0.2)",
+                  borderColor: "#FFB84D",
+                  color: "#FFD584",
+                  animation: "streakPop 0.3s ease-out",
+                }}
+              >
+                🔥 {localState!.kills}× STREAK!
+              </span>
+            )}
 
             {match?.mode === "private_multiplayer" && (
               <span
@@ -489,6 +570,27 @@ export function ArenaHUD({
               height="92"
               style={{ position: "absolute", inset: 0, margin: "auto" }}
             >
+              {/* Radar sweep beam */}
+              <g
+                style={{
+                  transformOrigin: "50px 50px",
+                  animation: "radarSweep 3.4s linear infinite",
+                }}
+              >
+                <path
+                  d="M50,50 L50,8 A42,42 0 0,1 80,20 Z"
+                  fill="rgba(0, 240, 255, 0.1)"
+                />
+                <line
+                  x1="50"
+                  y1="50"
+                  x2="50"
+                  y2="8"
+                  stroke="rgba(0, 240, 255, 0.45)"
+                  strokeWidth="1.2"
+                />
+              </g>
+
               {/* Camera forward cone */}
               <path
                 d="M50,50 L28,12 A44,44 0 0,1 72,12 Z"
@@ -546,24 +648,48 @@ export function ArenaHUD({
             </div>
           </div>
 
-          {match?.events[0] && (
-            <div
+          {surroundingSectors[0] && (
+            <span
               style={{
                 background: "rgba(5, 8, 18, 0.84)",
-                border: `1px solid ${gun.color}55`,
+                border: "1px solid rgba(255, 77, 141, 0.45)",
                 borderRadius: 999,
-                padding: "4px 10px",
-                fontSize: 11,
+                padding: "2px 9px",
+                fontSize: 10,
+                fontWeight: 900,
+                color: "#FF8DB6",
+              }}
+            >
+              {Math.abs(surroundingSectors[0].angleDeg) <= 35
+                ? "↑ ENEMY IN FRONT"
+                : Math.abs(surroundingSectors[0].angleDeg) >= 135
+                ? "↓ ENEMY BEHIND"
+                : surroundingSectors[0].angleDeg > 0
+                ? "→ ENEMY RIGHT"
+                : "← ENEMY LEFT"}
+            </span>
+          )}
+
+          {match?.events.slice(0, 2).map((evt, idx) => (
+            <div
+              key={evt.id}
+              style={{
+                background: "rgba(5, 8, 18, 0.84)",
+                border: `1px solid ${idx === 0 ? gun.color + "66" : "rgba(255,255,255,0.12)"}`,
+                borderRadius: 999,
+                padding: "3px 10px",
+                fontSize: 10,
                 fontWeight: 700,
                 maxWidth: 250,
+                opacity: idx === 0 ? 1 : 0.7,
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
               }}
             >
-              {match.events[0].message}
+              {evt.message}
             </div>
-          )}
+          ))}
         </div>
       </div>
 
@@ -678,17 +804,20 @@ export function ArenaHUD({
             }}
           />
           {showHitMarker && (
-            <div
+            <svg
+              viewBox="0 0 40 40"
+              width="38"
+              height="38"
               style={{
                 position: "absolute",
-                width: 34,
-                height: 34,
-                border: "2.5px solid #fff",
-                transform: "rotate(45deg) scale(1.25)",
-                borderRadius: 4,
-                boxShadow: "0 0 22px #FF4D8D",
+                filter: "drop-shadow(0 0 8px #FF4D8D)",
               }}
-            />
+            >
+              <line x1="6" y1="6" x2="14" y2="14" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+              <line x1="34" y1="6" x2="26" y2="14" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+              <line x1="6" y1="34" x2="14" y2="26" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+              <line x1="34" y1="34" x2="26" y2="26" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+            </svg>
           )}
         </div>
 
@@ -842,6 +971,43 @@ export function ArenaHUD({
               ? "Every enemy eliminated!"
               : "Your friend survived this shootout!"}
           </p>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 5,
+              maxHeight: 112,
+              overflowY: "auto",
+            }}
+          >
+            {[...players]
+              .filter((p) => p.status !== "spectating")
+              .sort((a, b) => b.kills - a.kills || b.hp - a.hp)
+              .map((p, idx) => (
+                <div
+                  key={p.playerId}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: 12,
+                    padding: "4px 9px",
+                    borderRadius: 9,
+                    background:
+                      p.playerId === localPlayerId
+                        ? "rgba(0, 240, 255, 0.14)"
+                        : "rgba(255, 255, 255, 0.05)",
+                  }}
+                >
+                  <span>
+                    #{idx + 1} <strong>{p.username}</strong>
+                  </span>
+                  <span style={{ color: p.hp > 0 ? "#39FF9C" : "#FF4D8D", fontWeight: 800 }}>
+                    {p.kills} ELIM · {p.hp} HP
+                  </span>
+                </div>
+              ))}
+          </div>
           <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
             {isHost && (
               <button type="button" className="btn btn-primary" onClick={onRematch}>
@@ -855,7 +1021,7 @@ export function ArenaHUD({
         </div>
       )}
 
-      {/* BOTTOM BAR: HP & AMMO (Left) + ZOOM & SHOOT (Right) — NO MOVEMENT BUTTONS */}
+      {/* BOTTOM BAR: HP & AMMO + QUICK TAUNTS + ZOOM & SHOOT */}
       <div
         style={{
           position: "absolute",
@@ -868,19 +1034,20 @@ export function ArenaHUD({
           gap: 10,
         }}
       >
-        <div
-          className="glass-card"
-          style={{
-            width: "min(36%, 228px)",
-            padding: "8px 11px",
-            background: "rgba(5, 8, 18, 0.85)",
-            backdropFilter: "blur(14px)",
-            pointerEvents: "auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-          }}
-        >
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
+          <div
+            className="glass-card"
+            style={{
+              width: "clamp(170px, 28%, 224px)",
+              padding: "8px 11px",
+              background: "rgba(5, 8, 18, 0.85)",
+              backdropFilter: "blur(14px)",
+              pointerEvents: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
             <Activity size={14} color={lowHp ? "#FF4D8D" : "#39FF9C"} />
             <strong style={{ width: 24 }}>HP</strong>
@@ -919,6 +1086,29 @@ export function ArenaHUD({
               ? "RELOADING..."
               : `AMMO ${ammo}/${gun.magSize} · RELOAD`}
           </button>
+          </div>
+
+          {room.mode !== "practice" && (
+            <div style={{ display: "flex", gap: 5, pointerEvents: "auto" }}>
+              {["👀 I SEE YOU", "💥 DUCK!", "😂 GOTCHA!"].map((txt) => (
+                <button
+                  key={txt}
+                  type="button"
+                  onClick={() => onSendTaunt(txt)}
+                  className="btn btn-sm"
+                  style={{
+                    padding: "5px 8px",
+                    fontSize: 10,
+                    borderRadius: 999,
+                    background: "rgba(5, 8, 18, 0.82)",
+                    backdropFilter: "blur(10px)",
+                  }}
+                >
+                  {txt}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div

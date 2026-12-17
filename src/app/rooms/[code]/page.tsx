@@ -25,6 +25,7 @@ export default function RoomLobbyPage({
   const [conn, setConn] = useState<ConnectionStatus>("online");
   const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
   const prevCountRef = useRef<number>(1);
+  const realtimeRef = useRef<RoomRealtimeClient | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -87,6 +88,7 @@ export default function RoomLobbyPage({
       },
     });
     client.connect();
+    realtimeRef.current = client;
 
     return () => {
       active = false;
@@ -148,6 +150,7 @@ export default function RoomLobbyPage({
     if (res.ok) {
       const data = (await res.json()) as { room: RoomData };
       setRoom(data.room);
+      realtimeRef.current?.broadcastRoomUpdate(data.room);
     }
   };
 
@@ -166,6 +169,7 @@ export default function RoomLobbyPage({
       return;
     }
     setRoom(data.room);
+    realtimeRef.current?.broadcastRoomUpdate(data.room);
   };
 
   const leave = async () => {

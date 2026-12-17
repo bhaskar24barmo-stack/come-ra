@@ -65,6 +65,11 @@ export function ARViewport({
   const [hitMarkerAt, setHitMarkerAt] = useState(0);
   const [lastHitText, setLastHitText] = useState<string | null>(null);
   const [shotAlertText, setShotAlertText] = useState<string | null>(null);
+  const [tauntBanner, setTauntBanner] = useState<{
+    fromName: string;
+    text: string;
+  } | null>(null);
+  const tauntTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [damageFlashAt, setDamageFlashAt] = useState(0);
   const [lastDamageTaken, setLastDamageTaken] = useState(0);
   const [lastAttackerName, setLastAttackerName] = useState<string | null>(null);
@@ -93,6 +98,7 @@ export function ARViewport({
   const gunRef = useRef<GunId>(selectedGun);
   const ammoRef = useRef<number>(ammo);
   const reloadRef = useRef<boolean>(isReloading);
+  const settingsRef = useRef(settings);
   const selectedFriendRef = useRef<string | null>(null);
   const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const headingRef = useRef<number>(0);
@@ -133,6 +139,10 @@ export function ARViewport({
   }, [cameraActive]);
 
   useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
     const updateOrientation = () => {
       setViewport({
         w: window.innerWidth,
@@ -166,8 +176,8 @@ export function ARViewport({
       if (newest && newest.playerId !== profile.id) {
         spatialAudio.playTone({
           type: "friend",
-          enabled: settings.soundEnabled,
-          volume: settings.volume,
+          enabled: settingsRef.current.soundEnabled,
+          volume: settingsRef.current.volume,
         });
         toast(`${newest.username} joined! Spot them on camera & shoot!`, "success");
       }
@@ -229,6 +239,16 @@ export function ARViewport({
           };
         });
       },
+      onTaunt: (fromName, text) => {
+        setTauntBanner({ fromName, text });
+        if (tauntTimerRef.current) clearTimeout(tauntTimerRef.current);
+        tauntTimerRef.current = setTimeout(() => setTauntBanner(null), 2200);
+        spatialAudio.playTone({
+          type: "friend",
+          enabled: settingsRef.current.soundEnabled,
+          volume: settingsRef.current.volume,
+        });
+      },
     });
     realtimeRef.current = client;
     client.connect();
@@ -272,6 +292,7 @@ export function ARViewport({
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
     if (autoFireTimerRef.current) clearInterval(autoFireTimerRef.current);
     if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    if (tauntTimerRef.current) clearTimeout(tauntTimerRef.current);
     if (geoWatchRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(geoWatchRef.current);
       geoWatchRef.current = null;
@@ -854,6 +875,7 @@ export function ARViewport({
               hitMarkerAt={hitMarkerAt}
               lastHitText={lastHitText}
               shotAlertText={shotAlertText}
+              tauntBanner={tauntBanner}
               damageFlashAt={damageFlashAt}
               lastDamageTaken={lastDamageTaken}
               lastAttackerName={lastAttackerName}
@@ -863,6 +885,12 @@ export function ARViewport({
               onReload={triggerReload}
               onTriggerDown={handleTriggerDown}
               onTriggerUp={handleTriggerUp}
+              onSendTaunt={(text) => {
+                realtimeRef.current?.sendTaunt(profile.username, text);
+                setTauntBanner({ fromName: "YOU", text });
+                if (tauntTimerRef.current) clearTimeout(tauntTimerRef.current);
+                tauntTimerRef.current = setTimeout(() => setTauntBanner(null), 1600);
+              }}
               onForceHorizontal={() => void requestHorizontalFullscreen()}
               onRematch={handleRematch}
               onExit={() => {
