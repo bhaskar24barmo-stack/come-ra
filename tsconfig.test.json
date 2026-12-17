@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "noEmit": false,
+    "outDir": ".test-dist",
+    "rootDir": "src"
+  },
+  "include": [
+    "src/lib/game/**/*.ts",
+    "src/lib/ar/calibration.ts",
+    "src/lib/server/store.ts",
+    "src/lib/supabase/**/*.ts"
+  ]
+}
