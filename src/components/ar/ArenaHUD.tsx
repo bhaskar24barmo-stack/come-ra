@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Crosshair,
+  Eye,
+  EyeOff,
   LogOut,
   RotateCcw,
   RotateCw,
@@ -14,6 +16,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { GUNS, GUN_LIST } from "@/lib/game/constants";
+import type { DetectedPersonBox } from "@/lib/ar/personDetector";
 import type {
   ConnectionStatus,
   GunId,
@@ -36,22 +39,26 @@ export function ArenaHUD({
   match,
   localPlayerId,
   isPortrait,
+  cameraActive,
   connectionStatus,
   latencyMs,
   surroundingSectors,
+  visiblePeople,
+  sightLocked,
+  detectorStatus,
   selectedFriendId,
   selectedGun,
   ammo,
   isReloading,
   isScoped,
   recoilTrigger,
+  recoilCount,
   hitMarkerAt,
   lastHitText,
+  shotAlertText,
   damageFlashAt,
   lastDamageTaken,
   lastAttackerName,
-  swayX,
-  swayY,
   onSelectGun,
   onSelectFriendTarget,
   onToggleScope,
@@ -66,22 +73,26 @@ export function ArenaHUD({
   match: MatchState | null;
   localPlayerId: string;
   isPortrait: boolean;
+  cameraActive: boolean;
   connectionStatus: ConnectionStatus;
   latencyMs: number | null;
   surroundingSectors: SurroundingEnemySector[];
+  visiblePeople: DetectedPersonBox[];
+  sightLocked: boolean;
+  detectorStatus: "idle" | "loading" | "ready" | "unavailable";
   selectedFriendId: string | null;
   selectedGun: GunId;
   ammo: number;
   isReloading: boolean;
   isScoped: boolean;
   recoilTrigger: number;
+  recoilCount: number;
   hitMarkerAt: number;
   lastHitText: string | null;
+  shotAlertText: string | null;
   damageFlashAt: number;
   lastDamageTaken: number;
   lastAttackerName: string | null;
-  swayX: number;
-  swayY: number;
   onSelectGun: (gun: GunId) => void;
   onSelectFriendTarget: (playerId: string) => void;
   onToggleScope: () => void;
@@ -92,6 +103,29 @@ export function ArenaHUD({
   onRematch: () => void;
   onExit: () => void;
 }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showHitMarker, setShowHitMarker] = useState(false);
+  const [showDamageFlash, setShowDamageFlash] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!hitMarkerAt) return;
+    setShowHitMarker(true);
+    const t = setTimeout(() => setShowHitMarker(false), 340);
+    return () => clearTimeout(t);
+  }, [hitMarkerAt]);
+
+  useEffect(() => {
+    if (!damageFlashAt) return;
+    setShowDamageFlash(true);
+    const t = setTimeout(() => setShowDamageFlash(false), 600);
+    return () => clearTimeout(t);
+  }, [damageFlashAt]);
+
   const players = useMemo(
     () => (match ? Object.values(match.players) : []),
     [match]
@@ -112,7 +146,7 @@ export function ArenaHUD({
     null;
 
   const remainingSec = match
-    ? Math.max(0, Math.ceil((match.endsAt - Date.now()) / 1000))
+    ? Math.max(0, Math.ceil((match.endsAt - nowMs) / 1000))
     : 0;
   const mm = String(Math.floor(remainingSec / 60)).padStart(2, "0");
   const ss = String(remainingSec % 60).padStart(2, "0");
@@ -127,9 +161,18 @@ export function ArenaHUD({
     localState?.status === "active" &&
     !isReloading;
 
-  const kicking = recoilTrigger > 0 && Date.now() - recoilTrigger < 95;
-  const showHitMarker = hitMarkerAt > 0 && Date.now() - hitMarkerAt < 280;
-  const showDamageFlash = damageFlashAt > 0 && Date.now() - damageFlashAt < 560;
+  const strictSightMode =
+    cameraActive && room.mode !== "practice" && detectorStatus === "ready";
+  const reticleHot =
+    Boolean(activeTarget) && (!strictSightMode || sightLocked);
+
+  const screenKickAnim = showDamageFlash
+    ? "screenKickHeavy 0.32s ease-out"
+    : recoilCount === 0
+    ? "none"
+    : selectedGun === "shotgun" || selectedGun === "sniper"
+    ? "screenKickHeavy 0.24s cubic-bezier(0.22, 1, 0.36, 1)"
+    : "screenKickLight 0.14s cubic-bezier(0.22, 1, 0.36, 1)";
 
   return (
     <div
@@ -138,16 +181,6 @@ export function ArenaHUD({
         inset: 0,
         zIndex: 20,
         pointerEvents: "none",
-        transform:
-          kicking || showDamageFlash
-            ? `translate(${(Math.random() - 0.5) * (showDamageFlash ? 11 : 4)}px, ${
-                showDamageFlash
-                  ? (Math.random() - 0.5) * 9
-                  : selectedGun === "shotgun" || selectedGun === "sniper"
-                  ? 5
-                  : 2
-              }px)`
-            : "none",
         boxShadow: showDamageFlash
           ? "inset 0 0 160px rgba(255, 25, 70, 0.96)"
           : lowHp
@@ -156,6 +189,60 @@ export function ArenaHUD({
         transition: "box-shadow 0.14s ease",
       }}
     >
+      {/* CAMERA SIGHT TARGET LOCK BRACKETS ON VISIBLE PEOPLE */}
+      {cameraActive &&
+        visiblePeople.map((p, idx) => (
+          <div
+            key={`${idx}_${Math.round(p.x * 100)}`}
+            style={{
+              position: "absolute",
+              left: `${p.x * 100}%`,
+              top: `${p.y * 100}%`,
+              width: `${p.w * 100}%`,
+              height: `${p.h * 100}%`,
+              border: `2px dashed ${p.inCrosshair ? "#39FF9C" : "rgba(0, 240, 255, 0.7)"}`,
+              borderRadius: 12,
+              boxShadow: p.inCrosshair
+                ? "0 0 24px rgba(57, 255, 156, 0.45), inset 0 0 18px rgba(57, 255, 156, 0.16)"
+                : "none",
+              pointerEvents: "none",
+              zIndex: 14,
+              transition: "all 0.08s linear",
+            }}
+          >
+            {p.inCrosshair && activeTarget && (
+              <span
+                style={{
+                  position: "absolute",
+                  top: -22,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  background: "rgba(5, 16, 12, 0.9)",
+                  border: "1px solid #39FF9C",
+                  color: "#39FF9C",
+                  fontSize: 10,
+                  fontWeight: 900,
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {activeTarget.username.toUpperCase()} · IN SIGHT
+              </span>
+            )}
+          </div>
+        ))}
+
+      {/* GPU SCREEN KICK WRAPPER */}
+      <div
+        key={`kick_${recoilCount}_${damageFlashAt}`}
+        style={{
+          position: "absolute",
+          inset: 0,
+          willChange: "transform",
+          animation: screenKickAnim,
+        }}
+      >
       {/* FULL-SCREEN DAMAGE SCREEN WHEN SHOT BY A FRIEND */}
       {showDamageFlash && (
         <div
@@ -530,7 +617,7 @@ export function ArenaHUD({
         })}
       </div>
 
-      {/* CENTER CROSSHAIR + FUNNY HIT CALLOUT */}
+      {/* CENTER CROSSHAIR + SIGHT LOCK STATUS + FUNNY HIT CALLOUT */}
       <div
         style={{
           position: "absolute",
@@ -540,10 +627,11 @@ export function ArenaHUD({
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 8,
+          gap: 7,
         }}
       >
         <div
+          key={`reticle_${recoilCount}`}
           style={{
             width: isScoped
               ? 30
@@ -560,11 +648,20 @@ export function ArenaHUD({
               ? 36
               : 48,
             borderRadius: "50%",
-            border: `2.5px solid ${activeTarget ? "#FF4D8D" : gun.color}`,
-            boxShadow: `0 0 22px ${activeTarget ? "#FF4D8D" : gun.color}88`,
+            border: `2.5px solid ${
+              sightLocked && activeTarget
+                ? "#39FF9C"
+                : reticleHot
+                ? "#FF4D8D"
+                : gun.color
+            }`,
+            boxShadow: `0 0 24px ${
+              sightLocked && activeTarget ? "#39FF9C" : gun.color
+            }88`,
             display: "grid",
             placeItems: "center",
-            transition: "all 0.1s ease",
+            animation:
+              recoilCount > 0 ? "crosshairBloom 0.19s ease-out" : "none",
           }}
         >
           <div
@@ -572,7 +669,12 @@ export function ArenaHUD({
               width: 6,
               height: 6,
               borderRadius: "50%",
-              background: activeTarget ? "#FF4D8D" : "#fff",
+              background:
+                sightLocked && activeTarget
+                  ? "#39FF9C"
+                  : reticleHot
+                  ? "#FF4D8D"
+                  : "#fff",
             }}
           />
           {showHitMarker && (
@@ -589,6 +691,52 @@ export function ArenaHUD({
             />
           )}
         </div>
+
+        {cameraActive && room.mode !== "practice" && activeTarget && (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              padding: "3px 9px",
+              borderRadius: 999,
+              fontSize: 10,
+              fontWeight: 900,
+              letterSpacing: 0.4,
+              background: sightLocked
+                ? "rgba(8, 28, 18, 0.86)"
+                : "rgba(18, 10, 20, 0.78)",
+              border: `1px solid ${
+                sightLocked ? "#39FF9C" : "rgba(255, 255, 255, 0.22)"
+              }`,
+              color: sightLocked ? "#39FF9C" : "#b9c4de",
+            }}
+          >
+            {sightLocked ? <Eye size={11} /> : <EyeOff size={11} />}
+            {detectorStatus === "loading"
+              ? "LOADING CAMERA SIGHT..."
+              : sightLocked
+              ? `LOCKED: ${activeTarget.username.toUpperCase()}`
+              : "AIM AT FRIEND TO HIT"}
+          </div>
+        )}
+
+        {shotAlertText && (
+          <div
+            style={{
+              fontSize: 12,
+              fontWeight: 900,
+              color: "#FFB84D",
+              background: "rgba(26, 14, 4, 0.88)",
+              border: "1px solid #FFB84D",
+              padding: "3px 10px",
+              borderRadius: 999,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {shotAlertText}
+          </div>
+        )}
 
         {showHitMarker && lastHitText && (
           <div
@@ -612,8 +760,6 @@ export function ArenaHUD({
           recoilTrigger={recoilTrigger}
           isReloading={isReloading}
           isScoped={isScoped}
-          swayX={swayX}
-          swayY={swayY}
         />
       )}
 
@@ -825,6 +971,7 @@ export function ArenaHUD({
             </span>
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

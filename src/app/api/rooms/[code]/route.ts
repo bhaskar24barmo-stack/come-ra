@@ -6,6 +6,7 @@ import {
   joinRoom,
   leaveRoom,
   loadRoomAsync,
+  persistRoomNow,
   resetPracticeOrRematch,
   toggleReady,
   updatePlayerPose,
@@ -62,7 +63,7 @@ export async function PATCH(
       );
     }
 
-    await loadRoomAsync(code);
+    await loadRoomAsync(code, { forceFresh: body.action !== "pose" });
 
     switch (body.action) {
       case "join": {
@@ -79,10 +80,12 @@ export async function PATCH(
         if (!res.ok) {
           return NextResponse.json({ error: res.error }, { status: res.status });
         }
+        await persistRoomNow(code);
         return NextResponse.json({ room: res.room });
       }
       case "leave": {
         const room = leaveRoom(code, actor.playerId);
+        await persistRoomNow(code);
         return NextResponse.json({ room });
       }
       case "ready": {
@@ -90,6 +93,7 @@ export async function PATCH(
         if (!room) {
           return NextResponse.json({ error: "Room or member not found." }, { status: 404 });
         }
+        await persistRoomNow(code);
         return NextResponse.json({ room });
       }
       case "start": {
@@ -97,6 +101,7 @@ export async function PATCH(
         if (!res.ok) {
           return NextResponse.json({ error: res.error }, { status: res.status });
         }
+        await persistRoomNow(code);
         return NextResponse.json({ room: res.room });
       }
       case "pose": {
@@ -114,6 +119,7 @@ export async function PATCH(
         if (!room) {
           return NextResponse.json({ error: "Active match not found." }, { status: 404 });
         }
+        await persistRoomNow(code);
         return NextResponse.json({ room });
       }
       case "rematch": {
@@ -121,6 +127,7 @@ export async function PATCH(
         if (!room) {
           return NextResponse.json({ error: "Only host can restart match." }, { status: 403 });
         }
+        await persistRoomNow(code);
         return NextResponse.json({ room });
       }
       default:

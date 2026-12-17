@@ -82,15 +82,11 @@ export function ReactiveGun({
   recoilTrigger,
   isReloading,
   isScoped,
-  swayX,
-  swayY,
 }: {
   gunId: GunId;
   recoilTrigger: number;
   isReloading: boolean;
   isScoped: boolean;
-  swayX: number;
-  swayY: number;
 }) {
   const gun = GUNS[gunId];
   const [burstActive, setBurstActive] = useState(false);
@@ -103,7 +99,7 @@ export function ReactiveGun({
     setRackActive(false);
     setShotCount((c) => c + 1);
 
-    const t1 = setTimeout(() => setBurstActive(false), 105);
+    const t1 = setTimeout(() => setBurstActive(false), 100);
     let t2: ReturnType<typeof setTimeout> | null = null;
     let t3: ReturnType<typeof setTimeout> | null = null;
 
@@ -126,6 +122,17 @@ export function ReactiveGun({
   const slideKick = burstActive ? (gunId === "pistol" ? 18 : 12) : 0;
   const pumpKick = rackActive ? 22 : 0;
 
+  const kickAnim =
+    shotCount === 0
+      ? "none"
+      : gunId === "shotgun"
+      ? "kickShotgun 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards"
+      : gunId === "sniper"
+      ? "kickSniper 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards"
+      : gunId === "smg"
+      ? "kickSmg 0.135s cubic-bezier(0.22, 1, 0.36, 1) forwards"
+      : "kickPistol 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards";
+
   return (
     <div
       style={{
@@ -136,30 +143,43 @@ export function ReactiveGun({
         height: "clamp(144px, 39%, 198px)",
         pointerEvents: "none",
         zIndex: 18,
-        transformOrigin: "84% 86%",
-        transform: `perspective(540px) translate3d(${swayX + (burstActive ? 15 : 0)}px, ${
-          swayY + (burstActive ? 13 : 0) + (isReloading ? 62 : 0)
-        }px, 0) rotateY(${isScoped ? -8 : -25}deg) rotateZ(${
-          burstActive ? 31 : isReloading ? -18 : isScoped ? 11 : 22
-        }deg) scale(${burstActive ? 1.09 : isScoped ? 1.07 : 1})`,
-        transition: burstActive
-          ? "transform 0.04s cubic-bezier(0.16, 1, 0.3, 1)"
-          : "transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)",
-        filter: burstActive
-          ? `drop-shadow(0 14px 28px rgba(0,0,0,0.9)) drop-shadow(0 0 34px ${gun.color})`
-          : "drop-shadow(0 18px 34px rgba(0,0,0,0.88))",
+        willChange: "transform",
+        transform: `translate3d(var(--gun-sway-x, 0px), calc(var(--gun-sway-y, 0px) + ${
+          isReloading ? "62px" : "0px"
+        }), 0)`,
+        transition: "right 0.18s ease-out, transform 0.16s ease-out",
       }}
     >
-      {/* Idle breathing wrapper */}
+      {/* Multi-phase GPU kickback + reload tilt */}
       <div
+        key={`${gunId}_${shotCount}`}
         style={{
           width: "100%",
           height: "100%",
           position: "relative",
-          animation:
-            !burstActive && !isReloading ? "gunBreath 2.8s ease-in-out infinite" : "none",
+          willChange: "transform",
+          transformOrigin: "84% 86%",
+          transform: `perspective(540px) rotateY(${isScoped ? -8 : -25}deg) rotateZ(${
+            isReloading ? -18 : isScoped ? 11 : 22
+          }deg) scale(${isScoped ? 1.07 : 1})`,
+          animation: isReloading ? "none" : kickAnim,
+          filter: burstActive
+            ? `drop-shadow(0 14px 28px rgba(0,0,0,0.9)) drop-shadow(0 0 34px ${gun.color})`
+            : "drop-shadow(0 18px 34px rgba(0,0,0,0.88))",
         }}
       >
+        {/* Idle breathing wrapper */}
+        <div
+          style={{
+            width: "100%",
+            height: "100%",
+            position: "relative",
+            animation:
+              !burstActive && !isReloading
+                ? "gunBreath 2.8s ease-in-out infinite"
+                : "none",
+          }}
+        >
         {/* Multi-star muzzle flash + barrel heat illumination */}
         {burstActive && (
           <>
@@ -471,6 +491,7 @@ export function ReactiveGun({
             </g>
           )}
         </svg>
+        </div>
       </div>
     </div>
   );

@@ -174,6 +174,18 @@ test("Server-authoritative gun combat reduces HP by weapon damage until player d
   });
   assert.equal(spam.ok, false);
 
+  // Blind shot when target is physically behind the shooter must fail
+  match.players["bob"].pose.z = 4;
+  const blindShot = validateAndResolveShot({
+    match,
+    attackerId: "alice",
+    targetId: "bob",
+    gunId: "pistol",
+    now: t0 + 900,
+  });
+  assert.equal(blindShot.ok, false);
+  match.players["bob"].pose.z = -4;
+
   // Shot 2 with Pulse Pistol (25 DMG): 25 HP -> 0 HP -> Bob dies & Alice wins!
   const shot2 = validateAndResolveShot({
     match,

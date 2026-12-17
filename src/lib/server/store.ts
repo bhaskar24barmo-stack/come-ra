@@ -25,6 +25,7 @@ type RoomListener = (room: RoomData) => void;
 
 interface ServerMemoryStore {
   rooms: Map<string, RoomData>;
+  lastSyncAt: Map<string, number>;
   listeners: Map<string, Set<RoomListener>>;
 }
 
@@ -36,6 +37,7 @@ function getStore(): ServerMemoryStore {
   if (!globalThis.__barmoServerStore) {
     globalThis.__barmoServerStore = {
       rooms: new Map(),
+      lastSyncAt: new Map(),
       listeners: new Map(),
     };
   }
@@ -46,7 +48,7 @@ function cloneRoom(room: RoomData): RoomData {
   return JSON.parse(JSON.stringify(room)) as RoomData;
 }
 
-async function persistRoomToSupabase(room: RoomData): Promise<void> {
+export async function persistRoomToSupabase(room: RoomData): Promise<void> {
   const admin = getSupabaseAdminClient();
   if (!admin) return;
   try {
@@ -58,17 +60,31 @@ async function persistRoomToSupabase(room: RoomData): Promise<void> {
       },
       { onConflict: "code" }
     );
+    getStore().lastSyncAt.set(room.code, Date.now());
   } catch {
     // Table may not be migrated yet; memory store remains operational
   }
 }
 
-export async function loadRoomAsync(code: string): Promise<RoomData | null> {
+export async function persistRoomNow(code: string): Promise<void> {
+  const room = getStore().rooms.get(code.trim().toUpperCase());
+  if (room) {
+    await persistRoomToSupabase(cloneRoom(room));
+  }
+}
+
+export async function loadRoomAsync(
+  code: string,
+  options?: { forceFresh?: boolean }
+): Promise<RoomData | null> {
   const store = getStore();
   const upper = code.trim().toUpperCase();
   let room = store.rooms.get(upper) ?? null;
+  const lastSync = store.lastSyncAt.get(upper) ?? 0;
+  const shouldFetchRemote =
+    !room || Boolean(options?.forceFresh) || Date.now() - lastSync > 450;
 
-  if (!room) {
+  if (shouldFetchRemote) {
     const admin = getSupabaseAdminClient();
     if (admin) {
       try {
@@ -78,8 +94,16 @@ export async function loadRoomAsync(code: string): Promise<RoomData | null> {
           .eq("code", upper)
           .maybeSingle();
         if (data?.state) {
-          room = data.state as RoomData;
-          store.rooms.set(upper, room);
+          const remoteRoom = data.state as RoomData;
+          if (
+            !room ||
+            (remoteRoom.updatedAt ?? remoteRoom.createdAt) >=
+              (room.updatedAt ?? room.createdAt)
+          ) {
+            room = remoteRoom;
+            store.rooms.set(upper, room);
+          }
+          store.lastSyncAt.set(upper, Date.now());
         }
       } catch {
         // Ignore if table not created yet
@@ -136,6 +160,7 @@ export function subscribeToRoom(
 }
 
 function notifyRoom(room: RoomData): void {
+  room.updatedAt = Math.max(Date.now(), (room.updatedAt ?? 0) + 1);
   const store = getStore();
   const set = store.listeners.get(room.code);
   const snapshot = cloneRoom(room);
@@ -600,10 +625,20 @@ export function processServerShot(input: {
   });
 
   if (result.ok) {
+    room.updatedAt = now;
     if (result.matchFinished) {
       room.status = "finished";
     }
     notifyRoom(room);
+  } else if (room.mode !== "practice" && !input.aimConfirmed) {
+    return {
+      result: {
+        ok: false,
+        status: 422,
+        reason: "Aim at your friend in camera sight first!",
+      },
+      room: cloneRoom(room),
+    };
   }
 
   return { result, room: cloneRoom(room) };

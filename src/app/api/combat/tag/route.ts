@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveActorId } from "@/lib/server/auth";
-import { loadRoomAsync, processServerShot } from "@/lib/server/store";
+import { loadRoomAsync, persistRoomNow, processServerShot } from "@/lib/server/store";
 import type { GunId } from "@/lib/game/types";
 
 export async function POST(request: Request) {
@@ -28,7 +28,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await loadRoomAsync(body.roomCode);
+    await loadRoomAsync(body.roomCode, { forceFresh: true });
 
     const { result, room } = processServerShot({
       code: body.roomCode,
@@ -44,6 +44,8 @@ export async function POST(request: Request) {
         { status: result.status }
       );
     }
+
+    await persistRoomNow(body.roomCode);
 
     return NextResponse.json({
       ok: true,

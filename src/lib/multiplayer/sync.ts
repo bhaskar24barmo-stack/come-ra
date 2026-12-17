@@ -88,8 +88,23 @@ export class RoomRealtimeClient {
           this.callbacks.onRemotePose?.(p.playerId, p.pose);
         }
       })
+      .on("broadcast", { event: "room_sync" }, ({ payload }) => {
+        const p = payload as { room?: RoomData };
+        if (p?.room) {
+          this.callbacks.onRoomUpdate(p.room);
+        }
+      })
       .subscribe();
     this.channel = channel;
+  }
+
+  public broadcastRoomUpdate(room: RoomData): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: "broadcast",
+      event: "room_sync",
+      payload: { room },
+    });
   }
 
   public async sendPose(pose: SpatialPose): Promise<void> {

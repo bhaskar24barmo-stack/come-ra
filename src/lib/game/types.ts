@@ -122,6 +122,7 @@ export interface RoomData {
   members: RoomMember[];
   activeMatch: MatchState | null;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface UserSettings {

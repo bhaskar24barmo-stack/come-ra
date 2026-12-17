@@ -26,6 +26,7 @@ declare module "lucide-react" {
   export const Download: LucideIcon;
   export const Edit3: LucideIcon;
   export const Eye: LucideIcon;
+  export const EyeOff: LucideIcon;
   export const Flame: LucideIcon;
   export const Home: LucideIcon;
   export const LogOut: LucideIcon;

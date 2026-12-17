@@ -6,6 +6,12 @@ import {
   computeGeoBearingDeg,
   relativeCompassAngleDeg,
 } from "@/lib/ar/compass";
+import {
+  detectVisiblePeople,
+  getPersonDetectorStatus,
+  initPersonDetector,
+  type DetectedPersonBox,
+} from "@/lib/ar/personDetector";
 import { spatialAudio } from "@/lib/ar/audio";
 import { RoomRealtimeClient } from "@/lib/multiplayer/sync";
 import { GUNS } from "@/lib/game/constants";
@@ -55,17 +61,24 @@ export function ARViewport({
   const [isReloading, setIsReloading] = useState(false);
   const [isScoped, setIsScoped] = useState(false);
   const [recoilTrigger, setRecoilTrigger] = useState(0);
+  const [recoilCount, setRecoilCount] = useState(0);
   const [hitMarkerAt, setHitMarkerAt] = useState(0);
   const [lastHitText, setLastHitText] = useState<string | null>(null);
+  const [shotAlertText, setShotAlertText] = useState<string | null>(null);
   const [damageFlashAt, setDamageFlashAt] = useState(0);
   const [lastDamageTaken, setLastDamageTaken] = useState(0);
   const [lastAttackerName, setLastAttackerName] = useState<string | null>(null);
-  const [sway, setSway] = useState({ x: 0, y: 0 });
+  const [visiblePeople, setVisiblePeople] = useState<DetectedPersonBox[]>([]);
+  const [sightLocked, setSightLocked] = useState(false);
+  const [detectorStatus, setDetectorStatus] = useState<
+    "idle" | "loading" | "ready" | "unavailable"
+  >("idle");
   const [headingDeg, setHeadingDeg] = useState(0);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
     null
   );
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const realtimeRef = useRef<RoomRealtimeClient | null>(null);
@@ -81,8 +94,14 @@ export function ARViewport({
   const ammoRef = useRef<number>(ammo);
   const reloadRef = useRef<boolean>(isReloading);
   const selectedFriendRef = useRef<string | null>(null);
+  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const headingRef = useRef<number>(0);
+  const lastHeadingUiRef = useRef<number>(0);
+  const lastSightLockAtRef = useRef<number>(0);
+  const cameraActiveRef = useRef<boolean>(false);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoFireTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPoseSendRef = useRef<number>(0);
 
   useEffect(() => {
@@ -104,6 +123,14 @@ export function ARViewport({
   useEffect(() => {
     selectedFriendRef.current = selectedFriendId;
   }, [selectedFriendId]);
+
+  useEffect(() => {
+    coordsRef.current = coords;
+  }, [coords]);
+
+  useEffect(() => {
+    cameraActiveRef.current = cameraActive;
+  }, [cameraActive]);
 
   useEffect(() => {
     const updateOrientation = () => {
@@ -244,6 +271,7 @@ export function ARViewport({
   const stopEngines = useCallback(() => {
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
     if (autoFireTimerRef.current) clearInterval(autoFireTimerRef.current);
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
     if (geoWatchRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(geoWatchRef.current);
       geoWatchRef.current = null;
@@ -327,8 +355,14 @@ export function ARViewport({
             await videoRef.current.play();
           }
           setCameraActive(true);
+          cameraActiveRef.current = true;
+          setDetectorStatus("loading");
+          void initPersonDetector().then(() => {
+            setDetectorStatus(getPersonDetectorStatus());
+          });
         } else {
           setCameraActive(false);
+          cameraActiveRef.current = false;
         }
 
         if ("geolocation" in navigator) {
@@ -356,7 +390,7 @@ export function ARViewport({
     [requestHorizontalFullscreen, stopEngines]
   );
 
-  // Track phone movement for reactive weapon sway + 360° compass heading
+  // Track phone movement with 0-re-render CSS var sway + throttled compass heading
   useEffect(() => {
     if (phase !== "active") return;
 
@@ -369,23 +403,29 @@ export function ARViewport({
         typeof webkitHeading === "number"
           ? webkitHeading
           : (360 - ev.alpha) % 360;
-      setHeadingDeg(compass);
+      headingRef.current = compass;
 
-      setSway({
-        x: Math.max(-16, Math.min(16, ev.gamma * 0.34)),
-        y: Math.max(-12, Math.min(12, (ev.beta - 75) * 0.24)),
-      });
+      const swayX = Math.max(-16, Math.min(16, ev.gamma * 0.34));
+      const swayY = Math.max(-12, Math.min(12, (ev.beta - 75) * 0.24));
+      stageRef.current?.style.setProperty("--gun-sway-x", `${swayX.toFixed(1)}px`);
+      stageRef.current?.style.setProperty("--gun-sway-y", `${swayY.toFixed(1)}px`);
+
+      if (Math.abs(compass - lastHeadingUiRef.current) >= 3) {
+        lastHeadingUiRef.current = compass;
+        setHeadingDeg(compass);
+      }
 
       const now = Date.now();
-      if (now - lastPoseSendRef.current > 350) {
+      if (now - lastPoseSendRef.current > 400) {
         lastPoseSendRef.current = now;
+        const c = coordsRef.current;
         void realtimeRef.current?.sendPose({
           x: 0,
           y: 0,
           z: 0,
           yaw: (compass * Math.PI) / 180,
-          lat: coords?.lat,
-          lng: coords?.lng,
+          lat: c?.lat,
+          lng: c?.lng,
           headingDeg: compass,
           calibrated: true,
           updatedAt: now,
@@ -397,7 +437,55 @@ export function ARViewport({
     return () => {
       window.removeEventListener("deviceorientation", onOrientation);
     };
-  }, [phase, coords]);
+  }, [phase]);
+
+  // Real-time on-device person sight detection (~7.5 FPS) over live rear camera feed
+  useEffect(() => {
+    if (phase !== "active" || !cameraActive) {
+      setVisiblePeople([]);
+      setSightLocked(false);
+      return;
+    }
+
+    let cancelled = false;
+    let busy = false;
+    const zoomScale = isScoped ? (selectedGun === "sniper" ? 1.55 : 1.25) : 1;
+    const stageW = isPortrait ? viewport.h : viewport.w;
+    const stageH = isPortrait ? viewport.w : viewport.h;
+
+    const timer = setInterval(() => {
+      if (cancelled || busy || document.hidden || !videoRef.current) return;
+      busy = true;
+      void detectVisiblePeople({
+        video: videoRef.current,
+        isPortrait,
+        stageWidth: stageW,
+        stageHeight: stageH,
+        zoomScale,
+      })
+        .then((boxes) => {
+          if (cancelled) return;
+          const st = getPersonDetectorStatus();
+          setDetectorStatus(st);
+          setVisiblePeople(boxes);
+          const now = Date.now();
+          if (boxes.some((b) => b.inCrosshair)) {
+            lastSightLockAtRef.current = now;
+            setSightLocked(true);
+          } else {
+            setSightLocked(now - lastSightLockAtRef.current < 260);
+          }
+        })
+        .finally(() => {
+          busy = false;
+        });
+    }, 135);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [phase, cameraActive, isPortrait, viewport.w, viewport.h, isScoped, selectedGun]);
 
   // Compute 360° directional threat arcs for the round surroundings navigation ring
   const surroundingSectors: SurroundingEnemySector[] = useMemo(() => {
@@ -470,19 +558,61 @@ export function ARViewport({
     }, gun.reloadMs);
   }, [settings.soundEnabled, settings.volume]);
 
-  const resolveActiveTarget = useCallback((): RoomPlayerState | null => {
+  const showMissAlert = useCallback((msg: string) => {
+    setShotAlertText(msg);
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    alertTimerRef.current = setTimeout(() => setShotAlertText(null), 1150);
+  }, []);
+
+  const resolveActiveTarget = useCallback((): {
+    target: RoomPlayerState | null;
+    allEnemiesBehind: boolean;
+  } => {
     const match = roomRef.current.activeMatch;
-    if (!match) return null;
+    if (!match) return { target: null, allEnemiesBehind: false };
     const aliveEnemies = Object.values(match.players).filter(
       (p) => p.playerId !== profile.id && p.status === "active"
     );
+    if (aliveEnemies.length === 0) {
+      return { target: null, allEnemiesBehind: false };
+    }
+
+    const c = coordsRef.current;
+    if (c) {
+      const geoEnemies = aliveEnemies
+        .filter(
+          (e) =>
+            typeof e.pose.lat === "number" && typeof e.pose.lng === "number"
+        )
+        .map((e) => {
+          const bearing = computeGeoBearingDeg(
+            c.lat,
+            c.lng,
+            e.pose.lat!,
+            e.pose.lng!
+          );
+          const relAngle = Math.abs(
+            relativeCompassAngleDeg(bearing, headingRef.current)
+          );
+          return { enemy: e, relAngle };
+        });
+
+      if (geoEnemies.length === aliveEnemies.length) {
+        geoEnemies.sort((a, b) => a.relAngle - b.relAngle);
+        if (geoEnemies[0].relAngle > 110) {
+          return { target: null, allEnemiesBehind: true };
+        }
+        return { target: geoEnemies[0].enemy, allEnemiesBehind: false };
+      }
+    }
+
     if (selectedFriendRef.current) {
       const picked = aliveEnemies.find(
         (e) => e.playerId === selectedFriendRef.current
       );
-      if (picked) return picked;
+      if (picked) return { target: picked, allEnemiesBehind: false };
     }
-    return aliveEnemies[0] ?? null;
+    return { target: aliveEnemies[0] ?? null, allEnemiesBehind: false };
   }, [profile.id]);
 
   const fireWeapon = useCallback(async () => {
@@ -502,6 +632,7 @@ export function ARViewport({
     const gun = GUNS[activeGunId];
 
     setRecoilTrigger(Date.now());
+    setRecoilCount((c) => c + 1);
     const nextAmmo = Math.max(0, ammoRef.current - 1);
     ammoRef.current = nextAmmo;
     setAmmo(nextAmmo);
@@ -519,7 +650,20 @@ export function ARViewport({
       settings.hapticsEnabled
     );
 
-    const target = resolveActiveTarget();
+    const isPractice = roomRef.current.mode === "practice";
+    const detectorReady = getPersonDetectorStatus() === "ready";
+    const hasPersonInSight = Date.now() - lastSightLockAtRef.current < 280;
+
+    if (!isPractice && cameraActiveRef.current && detectorReady && !hasPersonInSight) {
+      showMissAlert("NO FRIEND IN SIGHT — AIM AT A FRIEND!");
+      return;
+    }
+
+    const { target, allEnemiesBehind } = resolveActiveTarget();
+    if (allEnemiesBehind) {
+      showMissAlert("FRIEND IS BEHIND YOU!");
+      return;
+    }
     if (!target) return;
 
     const res = await fetch("/api/combat/tag", {
@@ -552,7 +696,11 @@ export function ARViewport({
       return;
     }
 
-    if (data.room) setRoom(data.room);
+    if (data.room) {
+      setRoom(data.room);
+      realtimeRef.current?.broadcastRoomUpdate(data.room);
+    }
+    setShotAlertText(null);
     setLastHitText(
       data.callout ||
         (data.died
@@ -571,6 +719,7 @@ export function ARViewport({
     settings.hapticsEnabled,
     settings.soundEnabled,
     settings.volume,
+    showMissAlert,
     toast,
     triggerReload,
   ]);
@@ -646,7 +795,7 @@ export function ARViewport({
         overflow: "hidden",
       }}
     >
-      <div style={stageStyle}>
+      <div ref={stageRef} style={stageStyle}>
         {/* Pure Live Rear Camera Feed of Your Real Surroundings (Zero 3D World) */}
         <video
           ref={videoRef}
@@ -688,22 +837,26 @@ export function ARViewport({
               match={room.activeMatch}
               localPlayerId={profile.id}
               isPortrait={isPortrait}
+              cameraActive={cameraActive}
               connectionStatus={connectionStatus}
               latencyMs={latencyMs}
               surroundingSectors={surroundingSectors}
+              visiblePeople={visiblePeople}
+              sightLocked={sightLocked}
+              detectorStatus={detectorStatus}
               selectedFriendId={selectedFriendId}
               selectedGun={selectedGun}
               ammo={ammo}
               isReloading={isReloading}
               isScoped={isScoped}
               recoilTrigger={recoilTrigger}
+              recoilCount={recoilCount}
               hitMarkerAt={hitMarkerAt}
               lastHitText={lastHitText}
+              shotAlertText={shotAlertText}
               damageFlashAt={damageFlashAt}
               lastDamageTaken={lastDamageTaken}
               lastAttackerName={lastAttackerName}
-              swayX={sway.x}
-              swayY={sway.y}
               onSelectGun={handleSelectGun}
               onSelectFriendTarget={setSelectedFriendId}
               onToggleScope={() => setIsScoped((s) => !s)}
