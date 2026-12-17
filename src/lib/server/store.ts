@@ -468,34 +468,27 @@ export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
   });
 
   if (room.mode === "practice" && Object.keys(players).length === 1) {
-    const bots = [
-      { id: "bot_1", name: "Target-01", color: "#00F0FF", x: 0, z: -3.2 },
-      { id: "bot_2", name: "Target-02", color: "#FF4D8D", x: 3.1, z: 1.8 },
-      { id: "bot_3", name: "Target-03", color: "#39FF9C", x: -3.1, z: 1.8 },
-    ];
-    for (const b of bots) {
-      players[b.id] = {
-        playerId: b.id,
-        username: b.name,
-        avatarColor: b.color,
-        isBot: true,
-        hp: MAX_HP,
-        maxHp: MAX_HP,
-        kills: 0,
-        gunId: "pistol",
-        status: "active",
-        connectionStatus: "online",
-        pose: {
-          x: b.x,
-          y: 0,
-          z: b.z,
-          yaw: 0,
-          calibrated: true,
-          updatedAt: now,
-        },
-        lastShotAt: 0,
-      };
-    }
+    players["bot_range"] = {
+      playerId: "bot_range",
+      username: "Range Dummy",
+      avatarColor: "#FF4D8D",
+      isBot: true,
+      hp: MAX_HP,
+      maxHp: MAX_HP,
+      kills: 0,
+      gunId: "pistol",
+      status: "active",
+      connectionStatus: "online",
+      pose: {
+        x: 0,
+        y: 0,
+        z: -4,
+        yaw: 0,
+        calibrated: true,
+        updatedAt: now,
+      },
+      lastShotAt: 0,
+    };
   }
 
   const startEvent: MatchEvent = {
@@ -507,8 +500,8 @@ export function startActiveMatch(room: RoomData, now = Date.now()): MatchState {
     damageHp: 0,
     message:
       room.mode === "practice"
-        ? "Pick a gun, aim with your phone & eliminate all targets!"
-        : "Connected! Aim at friends and shoot to drop their HP to 0!",
+        ? "Gun test range ready — invite friends for real shootout!"
+        : "Connected! Spot friends on camera and shoot to eliminate!",
     createdAt: now,
   };
 
@@ -557,6 +550,12 @@ export function updatePlayerPose(
       z: Math.max(-60, Math.min(60, Number(pose.z) || 0)),
       yaw: Number(pose.yaw) || 0,
       pitch: Number(pose.pitch) || 0,
+      lat: typeof pose.lat === "number" ? pose.lat : ps.pose.lat,
+      lng: typeof pose.lng === "number" ? pose.lng : ps.pose.lng,
+      headingDeg:
+        typeof pose.headingDeg === "number"
+          ? pose.headingDeg
+          : ps.pose.headingDeg,
       calibrated: Boolean(pose.calibrated),
       updatedAt: now,
     };
@@ -573,6 +572,7 @@ export function processServerShot(input: {
   attackerId: string;
   targetId: string;
   gunId?: GunId;
+  aimConfirmed?: boolean;
 }): { result: ShotValidationResult; room?: RoomData } {
   const store = getStore();
   const room = store.rooms.get(input.code.trim().toUpperCase());
@@ -595,7 +595,8 @@ export function processServerShot(input: {
     targetId: input.targetId,
     gunId: input.gunId,
     now,
-    skipLineOfSightCheck: room.mode === "practice",
+    skipLineOfSightCheck:
+      room.mode === "practice" || Boolean(input.aimConfirmed),
   });
 
   if (result.ok) {

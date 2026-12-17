@@ -4,7 +4,6 @@ import React, { useMemo } from "react";
 import {
   Activity,
   Crosshair,
-  Eye,
   LogOut,
   RotateCcw,
   RotateCw,
@@ -21,83 +20,77 @@ import type {
   MatchState,
   RoomData,
   RoomPlayerState,
-  SpatialPose,
 } from "@/lib/game/types";
 import { GunIcon, ReactiveGun } from "./ReactiveGun";
 
-export interface EnemyDirectionHint {
+export interface SurroundingEnemySector {
   id: string;
   username: string;
   color: string;
-  distance: number;
-  side: "left" | "right" | "behind-left" | "behind-right";
-  verticalPct: number;
+  angleDeg: number; // -180..180 relative to where phone camera is pointing (0 = straight ahead)
+  hp: number;
 }
 
 export function ArenaHUD({
   room,
   match,
   localPlayerId,
-  localPose,
-  gyroActive,
   isPortrait,
   connectionStatus,
   latencyMs,
-  lockedTarget,
-  offscreenEnemies,
-  nearestEnemy,
+  surroundingSectors,
+  selectedFriendId,
   selectedGun,
   ammo,
   isReloading,
   isScoped,
   recoilTrigger,
   hitMarkerAt,
+  lastHitText,
   damageFlashAt,
+  lastDamageTaken,
+  lastAttackerName,
   swayX,
   swayY,
-  spectatingTargetId,
   onSelectGun,
+  onSelectFriendTarget,
   onToggleScope,
   onReload,
   onTriggerDown,
   onTriggerUp,
-  onRecenterGyro,
-  onSelectSpectateTarget,
+  onForceHorizontal,
   onRematch,
   onExit,
-  onStepMove,
 }: {
   room: RoomData;
   match: MatchState | null;
   localPlayerId: string;
-  localPose: SpatialPose;
-  gyroActive: boolean;
   isPortrait: boolean;
   connectionStatus: ConnectionStatus;
   latencyMs: number | null;
-  lockedTarget: { player: RoomPlayerState; distance: number } | null;
-  offscreenEnemies: EnemyDirectionHint[];
-  nearestEnemy: { username: string; distance: number } | null;
+  surroundingSectors: SurroundingEnemySector[];
+  selectedFriendId: string | null;
   selectedGun: GunId;
   ammo: number;
   isReloading: boolean;
   isScoped: boolean;
   recoilTrigger: number;
   hitMarkerAt: number;
+  lastHitText: string | null;
   damageFlashAt: number;
+  lastDamageTaken: number;
+  lastAttackerName: string | null;
   swayX: number;
   swayY: number;
-  spectatingTargetId: string | null;
   onSelectGun: (gun: GunId) => void;
+  onSelectFriendTarget: (playerId: string) => void;
   onToggleScope: () => void;
   onReload: () => void;
   onTriggerDown: () => void;
   onTriggerUp: () => void;
-  onRecenterGyro: () => void;
-  onSelectSpectateTarget: (playerId: string) => void;
+  onForceHorizontal: () => void;
   onRematch: () => void;
   onExit: () => void;
-  onStepMove: (forward: number, strafe: number) => void;
 }) {
   const players = useMemo(
     () => (match ? Object.values(match.players) : []),
@@ -107,16 +100,16 @@ export function ArenaHUD({
   const isHost = room.hostId === localPlayerId;
   const gun = GUNS[selectedGun];
 
-  const connectedFriends = players.filter(
-    (p) =>
-      p.playerId !== localPlayerId &&
-      !p.isBot &&
-      p.connectionStatus === "online"
-  );
+  // Friends in this room ARE your enemies!
+  const enemies = players.filter((p) => p.playerId !== localPlayerId);
+  const aliveEnemies = enemies.filter((p) => p.status === "active");
 
-  const aliveTargets = players.filter(
-    (p) => p.playerId !== localPlayerId && p.status === "active"
-  );
+  const activeTarget: RoomPlayerState | null =
+    enemies.find(
+      (p) => p.playerId === selectedFriendId && p.status === "active"
+    ) ??
+    aliveEnemies[0] ??
+    null;
 
   const remainingSec = match
     ? Math.max(0, Math.ceil((match.endsAt - Date.now()) / 1000))
@@ -127,8 +120,7 @@ export function ArenaHUD({
   const winner = match?.winnerId ? match.players[match.winnerId] : null;
   const didLocalWin = match?.winnerId === localPlayerId;
   const isDead = localState?.status === "dead";
-  const isSpectating =
-    localState?.status === "spectating" || match?.mode === "spectator";
+  const lowHp = !isDead && (localState?.hp ?? 100) <= 35;
 
   const canShoot =
     match?.status === "active" &&
@@ -136,8 +128,8 @@ export function ArenaHUD({
     !isReloading;
 
   const kicking = recoilTrigger > 0 && Date.now() - recoilTrigger < 95;
-  const showHitMarker = hitMarkerAt > 0 && Date.now() - hitMarkerAt < 220;
-  const showDamageFlash = damageFlashAt > 0 && Date.now() - damageFlashAt < 320;
+  const showHitMarker = hitMarkerAt > 0 && Date.now() - hitMarkerAt < 280;
+  const showDamageFlash = damageFlashAt > 0 && Date.now() - damageFlashAt < 560;
 
   return (
     <div
@@ -146,18 +138,60 @@ export function ArenaHUD({
         inset: 0,
         zIndex: 20,
         pointerEvents: "none",
-        transform: kicking
-          ? `translate(${(Math.random() - 0.5) * 4}px, ${
-              selectedGun === "shotgun" || selectedGun === "sniper" ? 5 : 2
-            }px)`
-          : "none",
+        transform:
+          kicking || showDamageFlash
+            ? `translate(${(Math.random() - 0.5) * (showDamageFlash ? 11 : 4)}px, ${
+                showDamageFlash
+                  ? (Math.random() - 0.5) * 9
+                  : selectedGun === "shotgun" || selectedGun === "sniper"
+                  ? 5
+                  : 2
+              }px)`
+            : "none",
         boxShadow: showDamageFlash
-          ? "inset 0 0 115px rgba(255, 50, 90, 0.88)"
+          ? "inset 0 0 160px rgba(255, 25, 70, 0.96)"
+          : lowHp
+          ? "inset 0 0 95px rgba(255, 25, 70, 0.58)"
           : "none",
-        transition: "box-shadow 0.16s ease",
+        transition: "box-shadow 0.14s ease",
       }}
     >
-      {/* SNIPER / ADS SCOPE VIGNETTE */}
+      {/* FULL-SCREEN DAMAGE SCREEN WHEN SHOT BY A FRIEND */}
+      {showDamageFlash && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background:
+              "radial-gradient(circle at center, transparent 38%, rgba(255, 20, 65, 0.54) 100%)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-start",
+            paddingTop: 58,
+            pointerEvents: "none",
+            zIndex: 28,
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(42, 4, 14, 0.94)",
+              border: "2px solid #FF3B6B",
+              borderRadius: 999,
+              padding: "7px 20px",
+              color: "#fff",
+              fontWeight: 900,
+              fontSize: 15,
+              letterSpacing: 1,
+              boxShadow: "0 0 32px rgba(255, 59, 107, 0.9)",
+            }}
+          >
+            OUCH! -{lastDamageTaken} HP
+            {lastAttackerName ? ` · SHOT BY ${lastAttackerName.toUpperCase()}` : ""}
+          </div>
+        </div>
+      )}
+
+      {/* SNIPER / ADS SCOPE LENS */}
       {isScoped && (
         <div
           style={{
@@ -165,14 +199,14 @@ export function ArenaHUD({
             inset: 0,
             background:
               selectedGun === "sniper"
-                ? "radial-gradient(circle at 50% 48%, transparent 26%, rgba(3,5,14,0.92) 48%)"
+                ? "radial-gradient(circle at 50% 48%, transparent 25%, rgba(3,5,14,0.92) 48%)"
                 : "radial-gradient(circle at 50% 48%, transparent 45%, rgba(3,5,14,0.55) 85%)",
             pointerEvents: "none",
           }}
         />
       )}
 
-      {/* TOP BAR (Horizontal Layout) */}
+      {/* TOP BAR */}
       <div
         style={{
           position: "absolute",
@@ -185,7 +219,8 @@ export function ArenaHUD({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: "68%" }}>
+        {/* Top-Left: Exit, Match Info, Connected Enemies HP Strip */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: "66%" }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, pointerEvents: "auto" }}>
             <button
               type="button"
@@ -208,17 +243,8 @@ export function ArenaHUD({
                 backdropFilter: "blur(10px)",
               }}
             >
-              ⏱ {mm}:{ss} · {aliveTargets.length} ENEMIES · {localState?.kills ?? 0} KILLS
+              ⏱ {mm}:{ss} · {aliveEnemies.length} ENEMIES · {localState?.kills ?? 0} ELIMS
             </span>
-
-            {nearestEnemy && !lockedTarget && (
-              <span
-                className="badge-pill badge-amber"
-                style={{ background: "rgba(5, 8, 18, 0.84)" }}
-              >
-                RADAR: {nearestEnemy.username} {nearestEnemy.distance.toFixed(1)}m
-              </span>
-            )}
 
             {match?.mode === "private_multiplayer" && (
               <span
@@ -233,42 +259,121 @@ export function ArenaHUD({
             )}
           </div>
 
-          {connectedFriends.length > 0 && (
+          {aliveEnemies.length > 0 && (
             <div
               style={{
-                alignSelf: "flex-start",
-                background: "rgba(10, 32, 24, 0.88)",
-                border: "1px solid rgba(57, 255, 156, 0.65)",
-                borderRadius: 999,
-                padding: "4px 12px",
-                fontSize: 11,
-                fontWeight: 800,
-                color: "#39FF9C",
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
+                flexWrap: "wrap",
+                pointerEvents: "auto",
               }}
             >
-              <Users size={13} />
-              FRIEND NEARBY &amp; CONNECTED · Playing with{" "}
-              {connectedFriends.map((f) => f.username).join(", ")}
+              <span
+                style={{
+                  background: "rgba(38, 10, 20, 0.86)",
+                  border: "1px solid rgba(255, 77, 141, 0.65)",
+                  borderRadius: 999,
+                  padding: "4px 10px",
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: "#FF8DB6",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Users size={12} /> ENEMIES:
+              </span>
+
+              {enemies.map((e) => {
+                const isTarget = activeTarget?.playerId === e.playerId;
+                const dead = e.status === "dead";
+                return (
+                  <button
+                    key={e.playerId}
+                    type="button"
+                    disabled={dead}
+                    onClick={() => onSelectFriendTarget(e.playerId)}
+                    style={{
+                      background: isTarget
+                        ? "rgba(255, 77, 141, 0.28)"
+                        : "rgba(5, 8, 18, 0.84)",
+                      border: `1.5px solid ${
+                        dead
+                          ? "rgba(255,255,255,0.1)"
+                          : isTarget
+                          ? "#FF4D8D"
+                          : "rgba(255,255,255,0.18)"
+                      }`,
+                      borderRadius: 10,
+                      padding: "4px 9px",
+                      minWidth: 104,
+                      color: "#fff",
+                      cursor: dead ? "default" : "pointer",
+                      opacity: dead ? 0.42 : 1,
+                      textAlign: "left",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 10,
+                        fontWeight: 800,
+                        gap: 6,
+                      }}
+                    >
+                      <span>{e.username}</span>
+                      <span style={{ color: dead ? "#FF4D8D" : "#39FF9C" }}>
+                        {dead ? "DEAD" : `${e.hp} HP`}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: 4,
+                        borderRadius: 9,
+                        background: "rgba(255,255,255,0.16)",
+                        marginTop: 3,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${e.hp}%`,
+                          height: "100%",
+                          background: e.hp > 40 ? "#39FF9C" : "#FF4D8D",
+                          transition: "width 0.18s ease",
+                        }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {isPortrait && (
-            <div
-              className="badge-pill badge-amber"
+            <button
+              type="button"
+              onClick={onForceHorizontal}
+              className="btn btn-sm"
               style={{
                 alignSelf: "flex-start",
-                background: "rgba(30, 18, 4, 0.92)",
+                background: "rgba(255, 184, 77, 0.24)",
+                borderColor: "#FFB84D",
+                color: "#FFD584",
+                pointerEvents: "auto",
+                padding: "5px 10px",
+                fontSize: 11,
               }}
             >
-              <RotateCw size={12} /> Rotate phone horizontally to play best
-            </div>
+              <RotateCw size={12} /> Tap for Horizontal Fullscreen
+            </button>
           )}
         </div>
 
-        {/* Top-Right: 360° Enemy Finder Radar + Kill Feed */}
+        {/* Top-Right: TOTAL ROUND SURROUNDINGS NAVIGATION BAR (Direction Arcs, No Exact Location) */}
         <div
           style={{
             display: "flex",
@@ -279,87 +384,91 @@ export function ArenaHUD({
         >
           <div
             style={{
-              width: 92,
-              height: 92,
+              width: 96,
+              height: 96,
               borderRadius: "50%",
-              background: "rgba(5, 8, 18, 0.82)",
+              background: "rgba(5, 8, 18, 0.84)",
               backdropFilter: "blur(12px)",
-              border: `1.5px solid ${gun.color}99`,
+              border: "1.5px solid rgba(255, 255, 255, 0.18)",
               position: "relative",
-              overflow: "hidden",
-              boxShadow: `0 0 24px ${gun.color}33`,
+              display: "grid",
+              placeItems: "center",
+              boxShadow: "0 0 26px rgba(0, 0, 0, 0.65)",
             }}
           >
-            <div
-              style={{
-                position: "absolute",
-                inset: 18,
-                borderRadius: "50%",
-                border: "1px dashed rgba(255,255,255,0.14)",
-              }}
-            />
-            <div
-              style={{
-                position: "absolute",
-                left: "50%",
-                top: "50%",
-                width: 64,
-                height: 64,
-                background: `conic-gradient(from -32deg at 50% 50%, ${gun.color}4D 0deg 64deg, transparent 64deg)`,
-                transform: "translate(-50%, -50%)",
-              }}
-            />
-            <div
-              style={{
-                position: "absolute",
-                left: "50%",
-                top: "50%",
-                width: 8,
-                height: 8,
-                borderRadius: "50%",
-                background: "#39FF9C",
-                transform: "translate(-50%, -50%)",
-              }}
-            />
-            {aliveTargets.map((p) => {
-              const dx = p.pose.x - localPose.x;
-              const dz = p.pose.z - localPose.z;
-              const cos = Math.cos(-localPose.yaw);
-              const sin = Math.sin(-localPose.yaw);
-              const rx = dx * cos - dz * sin;
-              const rz = dx * sin + dz * cos;
-              const px = Math.max(-38, Math.min(38, rx * 4.8));
-              const py = Math.max(-38, Math.min(38, rz * 4.8));
-              return (
-                <div
-                  key={p.playerId}
-                  style={{
-                    position: "absolute",
-                    left: `calc(50% + ${px}px)`,
-                    top: `calc(50% + ${py}px)`,
-                    width: 9,
-                    height: 9,
-                    borderRadius: "50%",
-                    background: p.avatarColor || "#FF4D8D",
-                    border: "1.5px solid #fff",
-                    boxShadow: `0 0 8px ${p.avatarColor || "#FF4D8D"}`,
-                    transform: "translate(-50%, -50%)",
-                  }}
-                />
-              );
-            })}
+            <svg
+              viewBox="0 0 100 100"
+              width="92"
+              height="92"
+              style={{ position: "absolute", inset: 0, margin: "auto" }}
+            >
+              {/* Camera forward cone */}
+              <path
+                d="M50,50 L28,12 A44,44 0 0,1 72,12 Z"
+                fill="rgba(0, 240, 255, 0.14)"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r="42"
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="6"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r="26"
+                fill="none"
+                stroke="rgba(255,255,255,0.08)"
+                strokeWidth="1.5"
+                strokeDasharray="3 4"
+              />
+
+              {/* Directional threat arcs around the 360° ring showing where enemies are surrounded */}
+              {surroundingSectors.map((sec) => {
+                const rad = ((sec.angleDeg - 90) * Math.PI) / 180;
+                const arcSpan = 0.42; // ~48 deg sector arc (direction only, not exact coordinates)
+                const r = 42;
+                const x1 = 50 + r * Math.cos(rad - arcSpan);
+                const y1 = 50 + r * Math.sin(rad - arcSpan);
+                const x2 = 50 + r * Math.cos(rad + arcSpan);
+                const y2 = 50 + r * Math.sin(rad + arcSpan);
+                return (
+                  <path
+                    key={sec.id}
+                    d={`M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(
+                      1
+                    )} ${y2.toFixed(1)}`}
+                    fill="none"
+                    stroke={sec.color || "#FF4D8D"}
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </svg>
+
+            <div style={{ textAlign: "center", lineHeight: 1.05, zIndex: 2 }}>
+              <div style={{ fontSize: 16, fontWeight: 900, color: "#fff" }}>
+                {aliveEnemies.length}
+              </div>
+              <div style={{ fontSize: 8, fontWeight: 800, color: "#FF8DB6" }}>
+                SURROUND
+              </div>
+            </div>
           </div>
 
           {match?.events[0] && (
             <div
               style={{
-                background: "rgba(5, 8, 18, 0.82)",
+                background: "rgba(5, 8, 18, 0.84)",
                 border: `1px solid ${gun.color}55`,
                 borderRadius: 999,
                 padding: "4px 10px",
                 fontSize: 11,
                 fontWeight: 700,
-                maxWidth: 240,
+                maxWidth: 250,
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
@@ -371,12 +480,12 @@ export function ArenaHUD({
         </div>
       </div>
 
-      {/* LEFT SIDEBAR: REDESIGNED 4-GUN ARSENAL RAIL */}
+      {/* LEFT SIDEBAR: 4-GUN ARSENAL */}
       <div
         style={{
           position: "absolute",
           left: "calc(12px + env(safe-area-inset-left, 0px))",
-          top: "52%",
+          top: "58%",
           transform: "translateY(-50%)",
           display: "flex",
           flexDirection: "column",
@@ -421,47 +530,12 @@ export function ArenaHUD({
         })}
       </div>
 
-      {/* OFF-SCREEN DIRECTIONAL ENEMY FINDER ARROWS */}
-      {offscreenEnemies.slice(0, 3).map((e) => {
-        const isLeft = e.side === "left" || e.side === "behind-left";
-        return (
-          <div
-            key={e.id}
-            style={{
-              position: "absolute",
-              top: `${e.verticalPct}%`,
-              left: isLeft ? 136 : "auto",
-              right: isLeft ? "auto" : 14,
-              transform: "translateY(-50%)",
-              background: "rgba(8, 12, 24, 0.9)",
-              border: `1.5px solid ${e.color}`,
-              borderRadius: 999,
-              padding: "4px 10px",
-              fontSize: 11,
-              fontWeight: 800,
-              color: "#fff",
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-              boxShadow: `0 0 14px ${e.color}55`,
-              zIndex: 22,
-            }}
-          >
-            {isLeft && <span style={{ color: e.color }}>◀</span>}
-            <span>
-              {e.username} · {e.distance.toFixed(1)}m
-            </span>
-            {!isLeft && <span style={{ color: e.color }}>▶</span>}
-          </div>
-        );
-      })}
-
-      {/* CENTER DYNAMIC GUN CROSSHAIR + LOCKED TARGET HP */}
+      {/* CENTER CROSSHAIR + FUNNY HIT CALLOUT */}
       <div
         style={{
           position: "absolute",
           left: "50%",
-          top: "48%",
+          top: "50%",
           transform: "translate(-50%, -50%)",
           display: "flex",
           flexDirection: "column",
@@ -472,28 +546,22 @@ export function ArenaHUD({
         <div
           style={{
             width: isScoped
-              ? 28
+              ? 30
               : selectedGun === "shotgun"
               ? 76
               : selectedGun === "sniper"
               ? 36
-              : lockedTarget
-              ? 56
-              : 44,
+              : 48,
             height: isScoped
-              ? 28
+              ? 30
               : selectedGun === "shotgun"
               ? 76
               : selectedGun === "sniper"
               ? 36
-              : lockedTarget
-              ? 56
-              : 44,
+              : 48,
             borderRadius: "50%",
-            border: `2.5px solid ${lockedTarget ? "#FF4D8D" : gun.color}`,
-            boxShadow: lockedTarget
-              ? "0 0 28px rgba(255, 77, 141, 0.95)"
-              : `0 0 16px ${gun.color}66`,
+            border: `2.5px solid ${activeTarget ? "#FF4D8D" : gun.color}`,
+            boxShadow: `0 0 22px ${activeTarget ? "#FF4D8D" : gun.color}88`,
             display: "grid",
             placeItems: "center",
             transition: "all 0.1s ease",
@@ -504,64 +572,41 @@ export function ArenaHUD({
               width: 6,
               height: 6,
               borderRadius: "50%",
-              background: lockedTarget ? "#FF4D8D" : "#fff",
+              background: activeTarget ? "#FF4D8D" : "#fff",
             }}
           />
           {showHitMarker && (
             <div
               style={{
                 position: "absolute",
-                width: 30,
-                height: 30,
+                width: 34,
+                height: 34,
                 border: "2.5px solid #fff",
-                transform: "rotate(45deg) scale(1.22)",
+                transform: "rotate(45deg) scale(1.25)",
                 borderRadius: 4,
-                boxShadow: "0 0 18px #FF4D8D",
+                boxShadow: "0 0 22px #FF4D8D",
               }}
             />
           )}
         </div>
 
-        {lockedTarget && (
+        {showHitMarker && lastHitText && (
           <div
             style={{
-              background: "rgba(5, 8, 18, 0.92)",
-              border: "1.5px solid #FF4D8D",
-              borderRadius: 12,
-              padding: "5px 12px",
-              minWidth: 165,
-              textAlign: "center",
+              fontSize: 16,
+              fontWeight: 900,
+              color: "#FF4D8D",
+              textShadow: "0 2px 12px #000",
+              letterSpacing: 1,
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 800, color: "#fff" }}>
-              {lockedTarget.player.username} · {lockedTarget.player.hp} HP (
-              {lockedTarget.distance.toFixed(1)}m)
-            </div>
-            <div
-              style={{
-                height: 6,
-                borderRadius: 9,
-                background: "rgba(255,255,255,0.16)",
-                marginTop: 4,
-                overflow: "hidden",
-              }}
-            >
-              <div
-                style={{
-                  width: `${lockedTarget.player.hp}%`,
-                  height: "100%",
-                  background:
-                    lockedTarget.player.hp > 40 ? "#39FF9C" : "#FF4D8D",
-                  transition: "width 0.15s ease",
-                }}
-              />
-            </div>
+            {lastHitText}
           </div>
         )}
       </div>
 
       {/* REACTIVE FIRST-PERSON GUN */}
-      {!isDead && !isSpectating && match?.status === "active" && (
+      {!isDead && match?.status === "active" && (
         <ReactiveGun
           gunId={selectedGun}
           recoilTrigger={recoilTrigger}
@@ -572,7 +617,7 @@ export function ArenaHUD({
         />
       )}
 
-      {/* YOU DIED OVERLAY */}
+      {/* ELIMINATED OVERLAY */}
       {isDead && match?.status === "active" && (
         <div
           className="glass-card"
@@ -581,10 +626,10 @@ export function ArenaHUD({
             left: "50%",
             top: "50%",
             transform: "translate(-50%, -50%)",
-            width: "min(90vw, 380px)",
+            width: "min(90vw, 390px)",
             zIndex: 35,
             pointerEvents: "auto",
-            background: "rgba(24, 6, 14, 0.95)",
+            background: "rgba(28, 5, 14, 0.96)",
             borderColor: "#FF4D8D",
             textAlign: "center",
             display: "flex",
@@ -593,32 +638,23 @@ export function ArenaHUD({
             padding: 20,
           }}
         >
-          <Skull size={40} color="#FF4D8D" style={{ margin: "0 auto" }} />
+          <Skull size={42} color="#FF4D8D" style={{ margin: "0 auto" }} />
           <h2 className="font-display" style={{ fontSize: 28, color: "#FF4D8D" }}>
-            YOU DIED
+            YOU WERE ELIMINATED!
           </h2>
           <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-            Your HP dropped to 0. Watch remaining players or rematch!
+            {lastAttackerName
+              ? `${lastAttackerName} dropped your HP to 0!`
+              : "Your HP dropped to 0!"}
           </p>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
-            {aliveTargets.map((p) => (
-              <button
-                key={p.playerId}
-                type="button"
-                className={`btn btn-sm ${
-                  spectatingTargetId === p.playerId ? "btn-primary" : ""
-                }`}
-                onClick={() => onSelectSpectateTarget(p.playerId)}
-              >
-                <Eye size={13} /> {p.username} ({p.hp} HP)
-              </button>
-            ))}
-          </div>
           {isHost && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onRematch}>
-              <RotateCcw size={14} /> Restart Match
+              <RotateCcw size={14} /> Play Again
             </button>
           )}
+          <button type="button" className="btn btn-sm" onClick={onExit}>
+            Back to Room
+          </button>
         </div>
       )}
 
@@ -656,7 +692,9 @@ export function ArenaHUD({
               : "ROUND OVER"}
           </h2>
           <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-            {didLocalWin ? "Every enemy eliminated!" : "Ready for another round?"}
+            {didLocalWin
+              ? "Every enemy eliminated!"
+              : "Your friend survived this shootout!"}
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
             {isHost && (
@@ -671,7 +709,7 @@ export function ArenaHUD({
         </div>
       )}
 
-      {/* BOTTOM BAR: HP & AMMO (Left) + SCOPE, MOVE & HOLD-TO-FIRE SHOOT (Right) */}
+      {/* BOTTOM BAR: HP & AMMO (Left) + ZOOM & SHOOT (Right) — NO MOVEMENT BUTTONS */}
       <div
         style={{
           position: "absolute",
@@ -684,11 +722,10 @@ export function ArenaHUD({
           gap: 10,
         }}
       >
-        {/* Bottom-Left: HP Bar + Ammo + Reload + Recenter */}
         <div
           className="glass-card"
           style={{
-            width: "min(44vw, 275px)",
+            width: "min(42vw, 255px)",
             padding: "9px 12px",
             background: "rgba(5, 8, 18, 0.85)",
             backdropFilter: "blur(14px)",
@@ -699,7 +736,7 @@ export function ArenaHUD({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-            <Activity size={14} color="#39FF9C" />
+            <Activity size={14} color={lowHp ? "#FF4D8D" : "#39FF9C"} />
             <strong style={{ width: 24 }}>HP</strong>
             <div
               style={{
@@ -715,7 +752,7 @@ export function ArenaHUD({
                   width: `${localState?.hp ?? 100}%`,
                   height: "100%",
                   background:
-                    (localState?.hp ?? 100) > 40 ? "#39FF9C" : "#FF4D8D",
+                    (localState?.hp ?? 100) > 35 ? "#39FF9C" : "#FF4D8D",
                   transition: "width 0.2s ease",
                 }}
               />
@@ -725,36 +762,24 @@ export function ArenaHUD({
             </strong>
           </div>
 
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onReload}
-              disabled={isReloading || ammo === gun.magSize}
-              style={{ flex: 1, padding: "5px 8px", fontSize: 11 }}
-            >
-              {isReloading
-                ? "RELOADING..."
-                : `${ammo}/${gun.magSize} · RELOAD`}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onRecenterGyro}
-              style={{ padding: "5px 8px", fontSize: 11 }}
-            >
-              <Crosshair size={12} /> {gyroActive ? "Center" : "Aim"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onReload}
+            disabled={isReloading || ammo === gun.magSize}
+            style={{ width: "100%", padding: "5px 8px", fontSize: 11 }}
+          >
+            {isReloading
+              ? "RELOADING..."
+              : `AMMO ${ammo}/${gun.magSize} · RELOAD`}
+          </button>
         </div>
 
-        {/* Bottom-Right: ADS Scope + Step Pad + Hold-to-Fire SHOOT */}
         <div
           style={{
             display: "flex",
             alignItems: "flex-end",
-            gap: 8,
+            gap: 10,
             pointerEvents: "auto",
           }}
         >
@@ -763,66 +788,15 @@ export function ArenaHUD({
             onClick={onToggleScope}
             className={`btn btn-sm ${isScoped ? "btn-primary" : ""}`}
             style={{
-              height: 44,
-              padding: "0 12px",
-              borderRadius: 14,
-              background: isScoped ? gun.color : "rgba(5, 8, 18, 0.82)",
+              height: 46,
+              padding: "0 14px",
+              borderRadius: 16,
+              background: isScoped ? gun.color : "rgba(5, 8, 18, 0.84)",
               color: isScoped ? "#04060f" : "#fff",
             }}
           >
-            <ZoomIn size={15} /> {isScoped ? "ZOOM ON" : "AIM ZOOM"}
+            <ZoomIn size={15} /> {isScoped ? "ZOOM ON" : "ZOOM"}
           </button>
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(3, 28px)",
-              gap: 3,
-              background: "rgba(5, 8, 18, 0.74)",
-              padding: 4,
-              borderRadius: 10,
-              border: "1px solid var(--line)",
-            }}
-          >
-            <span />
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: 0, height: 24 }}
-              onClick={() => onStepMove(0.9, 0)}
-              aria-label="Move forward"
-            >
-              ↑
-            </button>
-            <span />
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: 0, height: 24 }}
-              onClick={() => onStepMove(0, -0.9)}
-              aria-label="Move left"
-            >
-              ←
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: 0, height: 24 }}
-              onClick={() => onStepMove(-0.9, 0)}
-              aria-label="Move back"
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: 0, height: 24 }}
-              onClick={() => onStepMove(0, 0.9)}
-              aria-label="Move right"
-            >
-              →
-            </button>
-          </div>
 
           <button
             type="button"
@@ -833,8 +807,8 @@ export function ArenaHUD({
             onPointerCancel={onTriggerUp}
             className="btn btn-primary"
             style={{
-              width: 90,
-              height: 90,
+              width: 94,
+              height: 94,
               borderRadius: "50%",
               flexDirection: "column",
               padding: 0,
@@ -844,7 +818,7 @@ export function ArenaHUD({
               touchAction: "none",
             }}
           >
-            <Crosshair size={26} />
+            <Crosshair size={28} />
             <span style={{ fontSize: 12, fontWeight: 900 }}>
               {selectedGun === "smg" ? "HOLD" : "SHOOT"}
             </span>

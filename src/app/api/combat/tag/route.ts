@@ -10,6 +10,7 @@ export async function POST(request: Request) {
       attackerId?: string;
       targetId?: string;
       gunId?: GunId;
+      aimConfirmed?: boolean;
     };
 
     const actor = await resolveActorId(request, body.attackerId);
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
       attackerId: actor.playerId,
       targetId: body.targetId,
       gunId: body.gunId,
+      aimConfirmed: body.aimConfirmed,
     });
 
     if (!result.ok) {

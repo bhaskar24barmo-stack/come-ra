@@ -217,9 +217,9 @@ export default function HomePage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Smartphone size={22} color="#00F0FF" />
           <div>
-            <strong style={{ fontSize: 14 }}>Android APK (v1.1)</strong>
+            <strong style={{ fontSize: 14 }}>Android APK (v1.3)</strong>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              Install horizontal shooter app
+              Horizontal camera shooter app
             </div>
           </div>
         </div>

@@ -25,6 +25,23 @@ class SpatialAudioEngine {
     return this.ctx;
   }
 
+  /**
+   * Call inside any user tap gesture so Android Chrome / WebView never mutes Web Audio.
+   */
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore
+    }
+  }
+
   private getCompressor(ctx: AudioContext): DynamicsCompressorNode {
     if (!this.compNode || this.compNode.context !== ctx) {
       const comp = ctx.createDynamicsCompressor();
@@ -282,6 +299,7 @@ class SpatialAudioEngine {
       | "kill"
       | "win"
       | "hit"
+      | "heartbeat"
       | "dead"
       | "reload"
       | "dryfire"
@@ -339,15 +357,45 @@ class SpatialAudioEngine {
           o.stop(start + 0.3);
         });
         break;
-      case "hit":
+      case "hit": {
+        // Visceral incoming impact thud + sharp crack when YOU get shot
         osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(220, now);
-        osc.frequency.exponentialRampToValueAtTime(82, now + 0.15);
-        masterGain.gain.setValueAtTime(vol * 1.2, now);
-        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        osc.frequency.setValueAtTime(195, now);
+        osc.frequency.exponentialRampToValueAtTime(55, now + 0.22);
+        masterGain.gain.setValueAtTime(vol * 1.45, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
         osc.start(now);
-        osc.stop(now + 0.18);
+        osc.stop(now + 0.25);
+
+        const crunch = ctx.createBufferSource();
+        crunch.buffer = this.getNoiseBuffer(ctx);
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 1400;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(vol * 1.1, now);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        crunch.connect(lp).connect(cg).connect(this.getCompressor(ctx));
+        crunch.start(now);
+        crunch.stop(now + 0.15);
         break;
+      }
+      case "heartbeat": {
+        // Low-HP double heartbeat pulse
+        [0, 0.18].forEach((offset, i) => {
+          const hb = ctx.createOscillator();
+          const hg = ctx.createGain();
+          hb.type = "sine";
+          hb.frequency.setValueAtTime(i === 0 ? 78 : 66, now + offset);
+          hb.frequency.exponentialRampToValueAtTime(34, now + offset + 0.12);
+          hg.gain.setValueAtTime(vol * 0.9, now + offset);
+          hg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
+          hb.connect(hg).connect(this.getCompressor(ctx));
+          hb.start(now + offset);
+          hb.stop(now + offset + 0.15);
+        });
+        break;
+      }
       case "dead":
         osc.type = "sawtooth";
         osc.frequency.setValueAtTime(290, now);

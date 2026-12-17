@@ -163,7 +163,10 @@ export function validateAndResolveShot(
     match.winnerId = winnerId;
   }
 
-  const callout = died ? "ELIMINATED!" : `-${damageHp} HP`;
+  const FUNNY_HIT_WORDS = ["BONK!", "ZAP!", "POW!", "BOOP!", "OOF!", "SMACK!"];
+  const funnyWord =
+    FUNNY_HIT_WORDS[Math.floor(Math.random() * FUNNY_HIT_WORDS.length)];
+  const callout = died ? "ELIMINATED!" : `${funnyWord} -${damageHp} HP`;
 
   const event: MatchEvent = {
     id: `evt_${now}_${Math.random().toString(36).slice(2, 8)}`,
@@ -177,8 +180,8 @@ export function validateAndResolveShot(
     damageHp,
     callout,
     message: died
-      ? `${attacker.username} eliminated ${target.username} with ${gun.name}!`
-      : `${attacker.username} shot ${target.username} (-${damageHp} HP)`,
+      ? `${attacker.username} ELIMINATED ${target.username} with ${gun.name}!`
+      : `${funnyWord} ${attacker.username} shot ${target.username} (-${damageHp} HP)`,
     createdAt: now,
   };
 

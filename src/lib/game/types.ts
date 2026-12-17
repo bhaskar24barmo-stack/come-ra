@@ -29,6 +29,9 @@ export interface SpatialPose {
   z: number;
   yaw: number;
   pitch?: number;
+  lat?: number;
+  lng?: number;
+  headingDeg?: number;
   calibrated: boolean;
   updatedAt: number;
 }
