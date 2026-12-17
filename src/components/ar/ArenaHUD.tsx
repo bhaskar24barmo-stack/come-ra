@@ -368,7 +368,7 @@ export function ArenaHUD({
                 fontSize: 11,
               }}
             >
-              <RotateCw size={12} /> Tap for Horizontal Fullscreen
+              <RotateCw size={12} /> Fullscreen
             </button>
           )}
         </div>
@@ -626,7 +626,7 @@ export function ArenaHUD({
             left: "50%",
             top: "50%",
             transform: "translate(-50%, -50%)",
-            width: "min(90vw, 390px)",
+            width: "min(88%, 390px)",
             zIndex: 35,
             pointerEvents: "auto",
             background: "rgba(28, 5, 14, 0.96)",
@@ -667,7 +667,7 @@ export function ArenaHUD({
             left: "50%",
             top: "50%",
             transform: "translate(-50%, -50%)",
-            width: "min(90vw, 380px)",
+            width: "min(88%, 380px)",
             zIndex: 35,
             pointerEvents: "auto",
             background: "rgba(6, 10, 24, 0.95)",
@@ -725,7 +725,7 @@ export function ArenaHUD({
         <div
           className="glass-card"
           style={{
-            width: "min(36vw, 228px)",
+            width: "min(36%, 228px)",
             padding: "8px 11px",
             background: "rgba(5, 8, 18, 0.85)",
             backdropFilter: "blur(14px)",

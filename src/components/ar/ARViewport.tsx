@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Crosshair, RefreshCw, RotateCw, ShieldAlert } from "lucide-react";
+import { Camera, Crosshair, RefreshCw, ShieldAlert } from "lucide-react";
 import {
   computeGeoBearingDeg,
   relativeCompassAngleDeg,
@@ -36,7 +36,11 @@ export function ARViewport({
   const [phase, setPhase] = useState<"setup" | "active" | "error">("setup");
   const [cameraActive, setCameraActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isPortrait, setIsPortrait] = useState(false);
+  const [viewport, setViewport] = useState<{ w: number; h: number }>({
+    w: 844,
+    h: 390,
+  });
+  const isPortrait = viewport.h > viewport.w;
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("online");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -103,7 +107,10 @@ export function ARViewport({
 
   useEffect(() => {
     const updateOrientation = () => {
-      setIsPortrait(window.innerHeight > window.innerWidth);
+      setViewport({
+        w: window.innerWidth,
+        h: window.innerHeight,
+      });
     };
     updateOrientation();
     window.addEventListener("resize", updateOrientation);
@@ -610,6 +617,26 @@ export function ARViewport({
     }
   };
 
+  const stageStyle: React.CSSProperties = isPortrait
+    ? {
+        position: "absolute",
+        top: "50%",
+        left: "50%",
+        width: viewport.h,
+        height: viewport.w,
+        transform: "translate(-50%, -50%) rotate(90deg)",
+        overflow: "hidden",
+      }
+    : {
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        overflow: "hidden",
+      };
+
+  const zoomScale = isScoped ? (selectedGun === "sniper" ? 1.55 : 1.25) : 1;
+
   return (
     <div
       style={{
@@ -619,238 +646,190 @@ export function ARViewport({
         overflow: "hidden",
       }}
     >
-      {/* Pure Live Rear Camera Feed of Your Real Surroundings (Zero 3D World) */}
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        onClick={() => {
-          if (phase === "active") void fireWeapon();
-        }}
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          transform: isScoped
-            ? `scale(${selectedGun === "sniper" ? 1.55 : 1.25})`
-            : "scale(1)",
-          transition: "transform 0.18s ease-out",
-          display: cameraActive && phase === "active" ? "block" : "none",
-        }}
-      />
+      <div style={stageStyle}>
+        {/* Pure Live Rear Camera Feed of Your Real Surroundings (Zero 3D World) */}
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          onClick={() => {
+            if (phase === "active") void fireWeapon();
+          }}
+          style={
+            isPortrait
+              ? {
+                  position: "absolute",
+                  top: "50%",
+                  left: "50%",
+                  width: viewport.w,
+                  height: viewport.h,
+                  objectFit: "cover",
+                  transform: `translate(-50%, -50%) rotate(-90deg) scale(${zoomScale})`,
+                  transition: "transform 0.18s ease-out",
+                  display: cameraActive && phase === "active" ? "block" : "none",
+                }
+              : {
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  transform: `scale(${zoomScale})`,
+                  transition: "transform 0.18s ease-out",
+                  display: cameraActive && phase === "active" ? "block" : "none",
+                }
+          }
+        />
 
-      <div style={{ position: "absolute", inset: 0, zIndex: 20 }}>
-        {phase === "active" && (
-          <ArenaHUD
-            room={room}
-            match={room.activeMatch}
-            localPlayerId={profile.id}
-            isPortrait={isPortrait}
-            connectionStatus={connectionStatus}
-            latencyMs={latencyMs}
-            surroundingSectors={surroundingSectors}
-            selectedFriendId={selectedFriendId}
-            selectedGun={selectedGun}
-            ammo={ammo}
-            isReloading={isReloading}
-            isScoped={isScoped}
-            recoilTrigger={recoilTrigger}
-            hitMarkerAt={hitMarkerAt}
-            lastHitText={lastHitText}
-            damageFlashAt={damageFlashAt}
-            lastDamageTaken={lastDamageTaken}
-            lastAttackerName={lastAttackerName}
-            swayX={sway.x}
-            swayY={sway.y}
-            onSelectGun={handleSelectGun}
-            onSelectFriendTarget={setSelectedFriendId}
-            onToggleScope={() => setIsScoped((s) => !s)}
-            onReload={triggerReload}
-            onTriggerDown={handleTriggerDown}
-            onTriggerUp={handleTriggerUp}
-            onForceHorizontal={() => void requestHorizontalFullscreen()}
-            onRematch={handleRematch}
-            onExit={() => {
-              stopEngines();
-              onExit();
-            }}
-          />
-        )}
-
-        {phase === "setup" && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "grid",
-              placeItems: "center",
-              padding: 20,
-              background:
-                "radial-gradient(circle at 50% 25%, rgba(109,91,255,0.28), rgba(5,7,17,0.96))",
-            }}
-          >
-            <div
-              className="glass-card"
-              style={{
-                width: "min(94vw, 440px)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-                textAlign: "center",
-                padding: 22,
+        <div style={{ position: "absolute", inset: 0, zIndex: 20 }}>
+          {phase === "active" && (
+            <ArenaHUD
+              room={room}
+              match={room.activeMatch}
+              localPlayerId={profile.id}
+              isPortrait={isPortrait}
+              connectionStatus={connectionStatus}
+              latencyMs={latencyMs}
+              surroundingSectors={surroundingSectors}
+              selectedFriendId={selectedFriendId}
+              selectedGun={selectedGun}
+              ammo={ammo}
+              isReloading={isReloading}
+              isScoped={isScoped}
+              recoilTrigger={recoilTrigger}
+              hitMarkerAt={hitMarkerAt}
+              lastHitText={lastHitText}
+              damageFlashAt={damageFlashAt}
+              lastDamageTaken={lastDamageTaken}
+              lastAttackerName={lastAttackerName}
+              swayX={sway.x}
+              swayY={sway.y}
+              onSelectGun={handleSelectGun}
+              onSelectFriendTarget={setSelectedFriendId}
+              onToggleScope={() => setIsScoped((s) => !s)}
+              onReload={triggerReload}
+              onTriggerDown={handleTriggerDown}
+              onTriggerUp={handleTriggerUp}
+              onForceHorizontal={() => void requestHorizontalFullscreen()}
+              onRematch={handleRematch}
+              onExit={() => {
+                stopEngines();
+                onExit();
               }}
-            >
-              <span className="badge-pill" style={{ alignSelf: "center" }}>
-                <Crosshair size={12} /> REAL SURROUNDINGS SHOOTER
-              </span>
-              <h2 className="font-display" style={{ fontSize: 26 }}>
-                {room.name}
-              </h2>
-              <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.5 }}>
-                Your real surroundings are the battlefield. Spot your friends on
-                camera, pick a gun on the left, and shoot until their HP hits 0!
-              </p>
+            />
+          )}
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ padding: "14px 18px", fontSize: 15 }}
-                onClick={() => void startCameraShooter(true)}
-              >
-                <Camera size={18} /> Open Camera &amp; Shoot
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void startCameraShooter(false)}
-              >
-                Play Without Camera
-              </button>
-
-              <button type="button" className="btn btn-sm" onClick={onExit}>
-                Back
-              </button>
-            </div>
-          </div>
-        )}
-
-        {phase === "error" && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "grid",
-              placeItems: "center",
-              padding: 20,
-              background: "rgba(5, 7, 17, 0.96)",
-            }}
-          >
+          {phase === "setup" && (
             <div
-              className="glass-card"
               style={{
-                width: "min(94vw, 400px)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-                textAlign: "center",
-                borderColor: "var(--danger)",
-              }}
-            >
-              <ShieldAlert size={36} color="#FF4D8D" style={{ margin: "0 auto" }} />
-              <h2 style={{ fontSize: 20 }}>Allow Camera Access</h2>
-              <p style={{ margin: 0, fontSize: 13, color: "#ffd2dc" }}>
-                {errorMsg || "Camera permission was blocked."}
-              </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void startCameraShooter(true)}
-              >
-                <RefreshCw size={16} /> Retry Camera
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void startCameraShooter(false)}
-              >
-                Play Without Camera
-              </button>
-              <button type="button" className="btn btn-sm" onClick={onExit}>
-                Back
-              </button>
-            </div>
-          </div>
-        )}
-
-        {isPortrait && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              zIndex: 70,
-              display: "grid",
-              placeItems: "center",
-              padding: 24,
-              background: "rgba(4, 6, 15, 0.98)",
-              backdropFilter: "blur(16px)",
-            }}
-          >
-            <div
-              className="glass-card"
-              style={{
-                width: "min(92vw, 390px)",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 14,
-                textAlign: "center",
-                padding: 24,
-                borderColor: "rgba(0, 240, 255, 0.45)",
+                position: "absolute",
+                inset: 0,
+                display: "grid",
+                placeItems: "center",
+                padding: 16,
+                background:
+                  "radial-gradient(circle at 50% 25%, rgba(109,91,255,0.28), rgba(5,7,17,0.96))",
               }}
             >
               <div
+                className="glass-card"
                 style={{
-                  width: 66,
-                  height: 44,
-                  borderRadius: 10,
-                  border: "2.5px solid #00F0FF",
-                  display: "grid",
-                  placeItems: "center",
-                  boxShadow: "0 0 24px rgba(0, 240, 255, 0.35)",
+                  width: "min(88%, 440px)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  textAlign: "center",
+                  padding: 18,
                 }}
               >
-                <RotateCw size={22} color="#00F0FF" />
+                <span className="badge-pill" style={{ alignSelf: "center" }}>
+                  <Crosshair size={12} /> REAL SURROUNDINGS SHOOTER
+                </span>
+                <h2 className="font-display" style={{ fontSize: 24 }}>
+                  {room.name}
+                </h2>
+                <p style={{ margin: 0, fontSize: 12, color: "var(--muted)", lineHeight: 1.45 }}>
+                  Your real surroundings are the battlefield. Spot your friends on
+                  camera, pick a gun on the left, and shoot until their HP hits 0!
+                </p>
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: "12px 16px", fontSize: 15 }}
+                  onClick={() => void startCameraShooter(true)}
+                >
+                  <Camera size={18} /> Open Camera &amp; Shoot
+                </button>
+
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => void startCameraShooter(false)}
+                  >
+                    Play Without Camera
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={onExit}>
+                    Back
+                  </button>
+                </div>
               </div>
-              <h2 className="font-display" style={{ fontSize: 24 }}>
-                HORIZONTAL MODE ONLY
-              </h2>
-              <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.5 }}>
-                Rotate your phone sideways to play COME RA in horizontal view.
-              </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ width: "100%" }}
-                onClick={() => void requestHorizontalFullscreen()}
-              >
-                <RotateCw size={16} /> Switch to Horizontal
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  stopEngines();
-                  onExit();
+            </div>
+          )}
+
+          {phase === "error" && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "grid",
+                placeItems: "center",
+                padding: 16,
+                background: "rgba(5, 7, 17, 0.96)",
+              }}
+            >
+              <div
+                className="glass-card"
+                style={{
+                  width: "min(86%, 400px)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  textAlign: "center",
+                  borderColor: "var(--danger)",
                 }}
               >
-                Exit
-              </button>
+                <ShieldAlert size={34} color="#FF4D8D" style={{ margin: "0 auto" }} />
+                <h2 style={{ fontSize: 19 }}>Allow Camera Access</h2>
+                <p style={{ margin: 0, fontSize: 12, color: "#ffd2dc" }}>
+                  {errorMsg || "Camera permission was blocked."}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void startCameraShooter(true)}
+                >
+                  <RefreshCw size={16} /> Retry Camera
+                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => void startCameraShooter(false)}
+                  >
+                    Play Without Camera
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={onExit}>
+                    Back
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

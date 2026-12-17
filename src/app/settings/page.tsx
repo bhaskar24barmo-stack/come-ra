@@ -119,7 +119,7 @@ export default function SettingsPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Smartphone size={20} color="#00F0FF" />
           <div>
-            <strong style={{ fontSize: 14 }}>Android App (APK v1.4)</strong>
+            <strong style={{ fontSize: 14 }}>Android App (APK v1.5)</strong>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
               Horizontal camera shooter app
             </div>

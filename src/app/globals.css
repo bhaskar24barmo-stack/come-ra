@@ -272,3 +272,39 @@ h3,
     font-size: 10px;
   }
 }
+
+@keyframes gunBreath {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(1px, -3.5px, 0) rotate(0.7deg);
+  }
+}
+
+@keyframes shellEject {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+  38% {
+    opacity: 1;
+    transform: translate(38px, -48px) rotate(175deg) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(92px, 36px) rotate(410deg) scale(0.72);
+  }
+}
+
+@keyframes muzzleSmoke {
+  0% {
+    opacity: 0.72;
+    transform: translate(0, 0) scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-34px, -42px) scale(2.2);
+  }
+}

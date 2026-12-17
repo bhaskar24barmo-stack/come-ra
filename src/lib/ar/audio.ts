@@ -45,11 +45,11 @@ class SpatialAudioEngine {
   private getCompressor(ctx: AudioContext): DynamicsCompressorNode {
     if (!this.compNode || this.compNode.context !== ctx) {
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -12;
-      comp.knee.value = 14;
-      comp.ratio.value = 7;
+      comp.threshold.value = -10;
+      comp.knee.value = 8;
+      comp.ratio.value = 10;
       comp.attack.value = 0.001;
-      comp.release.value = 0.14;
+      comp.release.value = 0.12;
       comp.connect(ctx.destination);
       this.compNode = comp;
     }
@@ -57,35 +57,34 @@ class SpatialAudioEngine {
   }
 
   /**
-   * Realistic outdoor urban wall-reflection impulse response with progressive HF darkening.
+   * Outdoor urban wall slapback & open-air acoustic reflection tail.
    */
   private getReverb(ctx: AudioContext): ConvolverNode {
     if (!this.reverbNode || this.reverbNode.context !== ctx) {
-      const duration = 0.72;
+      const duration = 0.82;
       const length = Math.floor(ctx.sampleRate * duration);
       const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-      const taps = [0.028, 0.072, 0.135, 0.215, 0.32];
+      const taps = [0.036, 0.088, 0.16, 0.255, 0.37];
 
       for (let ch = 0; ch < 2; ch++) {
         const data = impulse.getChannelData(ch);
         let lp = 0;
         for (let i = 0; i < length; i++) {
           const t = i / ctx.sampleRate;
-          const env = Math.exp(-t * 6.2);
-          const raw = (Math.random() * 2 - 1) * env * 0.42;
-          lp = lp * 0.58 + raw * 0.42;
+          const env = Math.exp(-t * 5.6);
+          const raw = (Math.random() * 2 - 1) * env * 0.48;
+          lp = lp * 0.54 + raw * 0.46;
           data[i] = lp;
         }
-        // Discrete slapback wall echoes
         for (let k = 0; k < taps.length; k++) {
           const idx = Math.floor(
-            (taps[k] + (ch === 1 ? 0.006 : 0)) * ctx.sampleRate
+            (taps[k] + (ch === 1 ? 0.007 : 0)) * ctx.sampleRate
           );
-          const width = Math.floor(0.012 * ctx.sampleRate);
-          const tapGain = 0.38 / (k + 1.2);
+          const width = Math.floor(0.014 * ctx.sampleRate);
+          const tapGain = 0.44 / (k + 1.15);
           for (let j = 0; j < width && idx + j < length; j++) {
             data[idx + j] +=
-              (Math.random() * 2 - 1) * tapGain * Math.exp(-j / (width * 0.4));
+              (Math.random() * 2 - 1) * tapGain * Math.exp(-j / (width * 0.42));
           }
         }
       }
@@ -94,9 +93,9 @@ class SpatialAudioEngine {
       conv.buffer = impulse;
       const wetFilter = ctx.createBiquadFilter();
       wetFilter.type = "lowpass";
-      wetFilter.frequency.value = 2600;
+      wetFilter.frequency.value = 2800;
       const wet = ctx.createGain();
-      wet.gain.value = 0.34;
+      wet.gain.value = 0.4;
       conv.connect(wetFilter).connect(wet).connect(this.getCompressor(ctx));
       this.reverbNode = conv;
     }
@@ -118,16 +117,13 @@ class SpatialAudioEngine {
     return buffer;
   }
 
-  /**
-   * Warm asymmetric soft saturation (gunpowder crack punch, zero harsh square-wave buzz).
-   */
   private makeSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
     const samples = 512;
     const buffer = new ArrayBuffer(samples * 4);
     const curve = new Float32Array(buffer);
     for (let i = 0; i < samples; ++i) {
       const x = (i * 2) / samples - 1;
-      curve[i] = Math.tanh(x * drive + (x > 0 ? 0.08 * x * x : 0));
+      curve[i] = Math.tanh(x * drive + (x > 0 ? 0.1 * x * x : 0));
     }
     return curve;
   }
@@ -163,28 +159,48 @@ class SpatialAudioEngine {
     src.stop(startTime + durationSec + 0.015);
   }
 
-  private playSubThump(
+  /**
+   * Dual-band punch (phone-speaker mid-bass thump + deep earphone sub kick).
+   */
+  private playBallisticPunch(
     ctx: AudioContext,
     dest: AudioNode,
     startTime: number,
-    freqStart: number,
-    freqEnd: number,
+    midStart: number,
+    midEnd: number,
+    subEnd: number,
     durationSec: number,
     gainStart: number
   ): void {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freqStart, startTime);
-    osc.frequency.exponentialRampToValueAtTime(
-      Math.max(20, freqEnd),
+    // Mid-bass chest kick audible on phone speakers (110Hz-260Hz)
+    const mid = ctx.createOscillator();
+    const mg = ctx.createGain();
+    mid.type = "sine";
+    mid.frequency.setValueAtTime(midStart, startTime);
+    mid.frequency.exponentialRampToValueAtTime(
+      Math.max(45, midEnd),
+      startTime + durationSec * 0.75
+    );
+    mg.gain.setValueAtTime(gainStart * 0.9, startTime);
+    mg.gain.exponentialRampToValueAtTime(0.0008, startTime + durationSec * 0.85);
+    mid.connect(mg).connect(dest);
+    mid.start(startTime);
+    mid.stop(startTime + durationSec + 0.01);
+
+    // Sub-bass pressure wave for earphones/speakers
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(midStart * 0.62, startTime);
+    sub.frequency.exponentialRampToValueAtTime(
+      Math.max(22, subEnd),
       startTime + durationSec
     );
-    g.gain.setValueAtTime(gainStart, startTime);
-    g.gain.exponentialRampToValueAtTime(0.0008, startTime + durationSec);
-    osc.connect(g).connect(dest);
-    osc.start(startTime);
-    osc.stop(startTime + durationSec + 0.015);
+    sg.gain.setValueAtTime(gainStart, startTime);
+    sg.gain.exponentialRampToValueAtTime(0.0008, startTime + durationSec);
+    sub.connect(sg).connect(dest);
+    sub.start(startTime);
+    sub.stop(startTime + durationSec + 0.015);
   }
 
   private scheduleShellClink(
@@ -194,22 +210,22 @@ class SpatialAudioEngine {
     vol: number,
     heavy = false
   ): void {
-    const offsets = heavy ? [delaySec, delaySec + 0.1] : [delaySec, delaySec + 0.075];
+    const offsets = heavy ? [delaySec, delaySec + 0.1] : [delaySec, delaySec + 0.078];
     offsets.forEach((off, idx) => {
       const t = ctx.currentTime + off;
-      const baseFreq = heavy ? 2550 : 3850;
-      const freq = baseFreq + Math.random() * 550 + idx * 180;
+      const baseFreq = heavy ? 2450 : 3950;
+      const freq = baseFreq + Math.random() * 550 + idx * 190;
 
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, t + 0.042);
-      g.gain.setValueAtTime(vol * (idx === 0 ? 0.16 : 0.08), t);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.74, t + 0.045);
+      g.gain.setValueAtTime(vol * (idx === 0 ? 0.22 : 0.11), t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.052);
       osc.connect(g).connect(dest);
       osc.start(t);
-      osc.stop(t + 0.055);
+      osc.stop(t + 0.06);
     });
   }
 
@@ -225,9 +241,7 @@ class SpatialAudioEngine {
   }
 
   /**
-   * Realistic multi-layered ballistic firearm acoustics:
-   * striker click + saturated supersonic crack + clean sub chest thump +
-   * mechanical action/bolt cycle + outdoor slapback wall echo + brass shell bounce.
+   * High-impact, phone-speaker optimized realistic gunshot synthesis.
    */
   public playGunShot(options: {
     gunId: GunId;
@@ -239,7 +253,7 @@ class SpatialAudioEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const vol = Math.max(0.03, Math.min(1, options.volume / 100)) * 0.68;
+    const vol = Math.max(0.05, Math.min(1, options.volume / 100)) * 0.88;
     const comp = this.getCompressor(ctx);
     const reverb = this.getReverb(ctx);
 
@@ -248,21 +262,21 @@ class SpatialAudioEngine {
     crackBus.connect(reverb);
 
     const shaper = ctx.createWaveShaper();
-    shaper.curve = this.makeSoftClipCurve(3.8);
+    shaper.curve = this.makeSoftClipCurve(4.6);
     shaper.connect(crackBus);
 
     switch (options.gunId) {
       case "pistol": {
-        // 1. Firing-pin / hammer snap
-        this.playFilteredNoise(ctx, comp, now, 0.007, vol * 0.95, "bandpass", 4100, 2600, 2.2);
+        // 1. Razor-sharp hammer/striker snap
+        this.playFilteredNoise(ctx, comp, now, 0.008, vol * 1.15, "bandpass", 4200, 2600, 2.0);
         // 2. Crisp 9mm supersonic crack
-        this.playFilteredNoise(ctx, shaper, now, 0.068, vol * 1.65, "bandpass", 2400, 720, 0.75);
-        // 3. Gunpowder tail into outdoor echo
-        this.playFilteredNoise(ctx, crackBus, now + 0.004, 0.19, vol * 0.72, "lowpass", 2800, 260, 0.7);
-        // 4. Clean chest punch (bypasses waveshaper so zero laser buzz)
-        this.playSubThump(ctx, comp, now, 152, 42, 0.042, vol * 1.35);
-        // 5. Steel slide blowback snap
-        this.playFilteredNoise(ctx, comp, now + 0.046, 0.022, vol * 0.42, "bandpass", 3100, 2100, 2.5);
+        this.playFilteredNoise(ctx, shaper, now, 0.072, vol * 2.0, "bandpass", 2500, 760, 0.72);
+        // 3. Gunpowder tail into concrete wall reflection
+        this.playFilteredNoise(ctx, crackBus, now + 0.004, 0.21, vol * 0.9, "lowpass", 3100, 260, 0.65);
+        // 4. Dual-band punch (audible chest kick on phone speakers + sub)
+        this.playBallisticPunch(ctx, comp, now, 225, 86, 40, 0.048, vol * 1.45);
+        // 5. Crisp steel slide cycle
+        this.playFilteredNoise(ctx, comp, now + 0.046, 0.025, vol * 0.56, "bandpass", 3200, 2000, 2.4);
         // 6. Double-bounce brass casing
         this.scheduleShellClink(ctx, comp, 0.19, vol, false);
         break;
@@ -270,52 +284,52 @@ class SpatialAudioEngine {
 
       case "smg": {
         const pitchJitter = 1 + (Math.random() - 0.5) * 0.08;
-        // 1. Fast bolt striker snap
-        this.playFilteredNoise(ctx, comp, now, 0.005, vol * 0.88, "bandpass", 4400 * pitchJitter, 2900, 2.4);
-        // 2. Tight high-velocity carbine crack
-        this.playFilteredNoise(ctx, shaper, now, 0.046, vol * 1.45, "bandpass", 2750 * pitchJitter, 980, 0.85);
-        // 3. Compact gas-port tail
-        this.playFilteredNoise(ctx, crackBus, now + 0.002, 0.12, vol * 0.55, "lowpass", 2500, 340, 0.7);
-        // 4. Punchy mid-low thump
-        this.playSubThump(ctx, comp, now, 138 * pitchJitter, 48, 0.028, vol * 1.15);
-        // 5. Rapid bolt return + light casing clink
-        this.playFilteredNoise(ctx, comp, now + 0.032, 0.016, vol * 0.35, "bandpass", 3400, 2400, 2.2);
-        this.scheduleShellClink(ctx, comp, 0.11, vol * 0.65, false);
+        // 1. Rapid bolt striker snap
+        this.playFilteredNoise(ctx, comp, now, 0.006, vol * 1.05, "bandpass", 4500 * pitchJitter, 2900, 2.2);
+        // 2. High-velocity tight carbine crack
+        this.playFilteredNoise(ctx, shaper, now, 0.048, vol * 1.75, "bandpass", 2850 * pitchJitter, 1020, 0.8);
+        // 3. Short outdoor bark tail
+        this.playFilteredNoise(ctx, crackBus, now + 0.002, 0.13, vol * 0.72, "lowpass", 2700, 360, 0.65);
+        // 4. Punchy rapid cyclic mid-bass kick
+        this.playBallisticPunch(ctx, comp, now, 210 * pitchJitter, 92, 46, 0.032, vol * 1.28);
+        // 5. Bolt return + rapid casing clink
+        this.playFilteredNoise(ctx, comp, now + 0.032, 0.018, vol * 0.45, "bandpass", 3500, 2300, 2.2);
+        this.scheduleShellClink(ctx, comp, 0.11, vol * 0.7, false);
         break;
       }
 
       case "shotgun": {
         // 1. Heavy trigger slam
-        this.playFilteredNoise(ctx, comp, now, 0.009, vol * 1.1, "bandpass", 3600, 1800, 1.8);
-        // 2. Wide 12-gauge muzzle blast
-        this.playFilteredNoise(ctx, shaper, now, 0.16, vol * 2.1, "lowpass", 4600, 260, 0.65);
-        // 3. Roaring powder concussion boom
-        this.playFilteredNoise(ctx, crackBus, now + 0.005, 0.34, vol * 1.3, "lowpass", 2100, 140, 0.7);
-        // 4. Deep sub-bass chest cannon thump
-        this.playSubThump(ctx, comp, now, 118, 24, 0.075, vol * 2.0);
-        // 5. Two-stroke pump-action rack ("CHA-CHUCK!")
-        this.playFilteredNoise(ctx, comp, now + 0.22, 0.048, vol * 0.58, "bandpass", 1550, 2150, 2.6);
-        this.playFilteredNoise(ctx, comp, now + 0.34, 0.052, vol * 0.68, "bandpass", 2450, 1750, 2.8);
-        this.playSubThump(ctx, comp, now + 0.34, 210, 95, 0.025, vol * 0.4);
+        this.playFilteredNoise(ctx, comp, now, 0.01, vol * 1.25, "bandpass", 3700, 1750, 1.7);
+        // 2. Colossal 12-gauge wide blast
+        this.playFilteredNoise(ctx, shaper, now, 0.18, vol * 2.4, "lowpass", 4800, 250, 0.6);
+        // 3. Booming gunpowder concussion roar
+        this.playFilteredNoise(ctx, crackBus, now + 0.005, 0.36, vol * 1.55, "lowpass", 2300, 150, 0.65);
+        // 4. Deep chest-rattling cannon kick
+        this.playBallisticPunch(ctx, comp, now, 185, 68, 26, 0.085, vol * 2.0);
+        // 5. Loud, unmistakable 2-stroke pump rack ("CHA-CHUCK!")
+        this.playFilteredNoise(ctx, comp, now + 0.21, 0.055, vol * 0.85, "bandpass", 1550, 2250, 2.4);
+        this.playFilteredNoise(ctx, comp, now + 0.33, 0.06, vol * 0.98, "bandpass", 2500, 1680, 2.6);
+        this.playBallisticPunch(ctx, comp, now + 0.33, 240, 110, 65, 0.028, vol * 0.6);
         break;
       }
 
       case "sniper": {
         // 1. Heavy precision sear snap
-        this.playFilteredNoise(ctx, comp, now, 0.008, vol * 1.15, "bandpass", 4600, 2400, 2.2);
-        // 2. Piercing .50 cal supersonic crack
-        this.playFilteredNoise(ctx, shaper, now, 0.095, vol * 2.15, "bandpass", 3400, 680, 0.75);
-        // 3. Long outdoor canyon boom tail
-        this.playFilteredNoise(ctx, crackBus, now + 0.006, 0.46, vol * 1.35, "lowpass", 2600, 115, 0.75);
-        // 4. Deep earth-shaking bore thump
-        this.playSubThump(ctx, comp, now, 98, 22, 0.085, vol * 2.1);
-        // 5. Tactical 4-step bolt-action cycle ("clink-slide... forward-lock")
-        this.playFilteredNoise(ctx, comp, now + 0.36, 0.024, vol * 0.4, "bandpass", 3100, 2400, 3.0);
-        this.playFilteredNoise(ctx, comp, now + 0.43, 0.055, vol * 0.48, "bandpass", 1700, 2500, 2.4);
-        this.playFilteredNoise(ctx, comp, now + 0.56, 0.048, vol * 0.54, "bandpass", 2600, 1650, 2.8);
-        this.playSubThump(ctx, comp, now + 0.56, 220, 100, 0.022, vol * 0.38);
+        this.playFilteredNoise(ctx, comp, now, 0.009, vol * 1.3, "bandpass", 4700, 2400, 2.0);
+        // 2. Piercing .50 cal supersonic whip-crack
+        this.playFilteredNoise(ctx, shaper, now, 0.105, vol * 2.45, "bandpass", 3600, 650, 0.7);
+        // 3. Long thunderous canyon echo tail
+        this.playFilteredNoise(ctx, crackBus, now + 0.006, 0.48, vol * 1.55, "lowpass", 2800, 120, 0.7);
+        // 4. Heavy bore concussion punch
+        this.playBallisticPunch(ctx, comp, now, 170, 62, 24, 0.095, vol * 2.1);
+        // 5. Crisp 4-step bolt-action cycle ("clink-slide... forward-lock")
+        this.playFilteredNoise(ctx, comp, now + 0.36, 0.026, vol * 0.6, "bandpass", 3200, 2400, 2.8);
+        this.playFilteredNoise(ctx, comp, now + 0.43, 0.058, vol * 0.7, "bandpass", 1750, 2600, 2.3);
+        this.playFilteredNoise(ctx, comp, now + 0.56, 0.052, vol * 0.78, "bandpass", 2650, 1650, 2.7);
+        this.playBallisticPunch(ctx, comp, now + 0.56, 250, 115, 70, 0.026, vol * 0.55);
         // 6. Heavy brass shell drop
-        this.scheduleShellClink(ctx, comp, 0.59, vol * 0.95, true);
+        this.scheduleShellClink(ctx, comp, 0.6, vol * 1.0, true);
         break;
       }
     }
@@ -345,28 +359,26 @@ class SpatialAudioEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const vol = Math.max(0.02, Math.min(1, options.volume / 100)) * 0.42;
+    const vol = Math.max(0.03, Math.min(1, options.volume / 100)) * 0.52;
     const comp = this.getCompressor(ctx);
 
     switch (options.type) {
       case "hitmarker": {
-        // Ultra-crisp FPS tactile double-tick (like kevlar/wood hitmarker)
-        this.playFilteredNoise(ctx, comp, now, 0.016, vol * 1.4, "bandpass", 2600, 1700, 2.4);
-        this.playFilteredNoise(ctx, comp, now + 0.024, 0.014, vol * 1.15, "bandpass", 3100, 2100, 2.6);
-        this.playSubThump(ctx, comp, now, 320, 130, 0.018, vol * 0.8);
+        this.playFilteredNoise(ctx, comp, now, 0.017, vol * 1.5, "bandpass", 2650, 1750, 2.4);
+        this.playFilteredNoise(ctx, comp, now + 0.024, 0.015, vol * 1.25, "bandpass", 3150, 2150, 2.6);
+        this.playBallisticPunch(ctx, comp, now, 310, 140, 80, 0.02, vol * 0.85);
         break;
       }
       case "kill": {
-        // Crisp hitmarker crunch + confirming elimination bell
-        this.playFilteredNoise(ctx, comp, now, 0.024, vol * 1.5, "bandpass", 2500, 1300, 2.0);
-        this.playSubThump(ctx, comp, now, 160, 46, 0.08, vol * 1.4);
+        this.playFilteredNoise(ctx, comp, now, 0.025, vol * 1.6, "bandpass", 2550, 1300, 2.0);
+        this.playBallisticPunch(ctx, comp, now, 175, 70, 40, 0.08, vol * 1.45);
         [740, 1110, 1480].forEach((freq, i) => {
           const o = ctx.createOscillator();
           const g = ctx.createGain();
           o.type = "triangle";
           const t = now + 0.03 + i * 0.05;
           o.frequency.setValueAtTime(freq, t);
-          g.gain.setValueAtTime(vol * 0.8, t);
+          g.gain.setValueAtTime(vol * 0.85, t);
           g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
           o.connect(g).connect(comp);
           o.start(t);
@@ -389,19 +401,27 @@ class SpatialAudioEngine {
         });
         break;
       case "hit": {
-        // Visceral incoming bullet impact thud + sharp crack when YOU get shot
-        this.playSubThump(ctx, comp, now, 155, 36, 0.14, vol * 1.9);
-        this.playFilteredNoise(ctx, comp, now, 0.11, vol * 1.5, "lowpass", 1800, 320, 0.8);
+        this.playBallisticPunch(ctx, comp, now, 170, 52, 32, 0.15, vol * 1.9);
+        this.playFilteredNoise(ctx, comp, now, 0.12, vol * 1.55, "lowpass", 1900, 320, 0.8);
         break;
       }
       case "heartbeat": {
         [0, 0.18].forEach((offset, i) => {
-          this.playSubThump(ctx, comp, now + offset, i === 0 ? 78 : 66, 32, 0.13, vol * 1.1);
+          this.playBallisticPunch(
+            ctx,
+            comp,
+            now + offset,
+            i === 0 ? 86 : 74,
+            40,
+            28,
+            0.13,
+            vol * 1.1
+          );
         });
         break;
       }
       case "dead": {
-        this.playSubThump(ctx, comp, now, 140, 28, 0.45, vol * 1.8);
+        this.playBallisticPunch(ctx, comp, now, 145, 42, 26, 0.45, vol * 1.8);
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = "sawtooth";
@@ -415,16 +435,14 @@ class SpatialAudioEngine {
         break;
       }
       case "reload": {
-        // Authentic 3-part tactical reload: mag-out slide, mag-slap click, bolt release
-        this.playFilteredNoise(ctx, comp, now, 0.045, vol * 0.72, "bandpass", 2300, 1400, 2.2);
-        this.playFilteredNoise(ctx, comp, now + 0.24, 0.038, vol * 1.0, "bandpass", 1250, 2100, 2.4);
-        this.playSubThump(ctx, comp, now + 0.24, 180, 70, 0.032, vol * 0.65);
-        this.playFilteredNoise(ctx, comp, now + 0.5, 0.05, vol * 0.95, "bandpass", 2900, 2100, 2.8);
+        this.playFilteredNoise(ctx, comp, now, 0.045, vol * 0.82, "bandpass", 2300, 1400, 2.2);
+        this.playFilteredNoise(ctx, comp, now + 0.24, 0.042, vol * 1.1, "bandpass", 1250, 2150, 2.4);
+        this.playBallisticPunch(ctx, comp, now + 0.24, 210, 95, 65, 0.035, vol * 0.72);
+        this.playFilteredNoise(ctx, comp, now + 0.5, 0.055, vol * 1.05, "bandpass", 2950, 2100, 2.8);
         break;
       }
       case "dryfire": {
-        // Metallic empty firing-pin click
-        this.playFilteredNoise(ctx, comp, now, 0.012, vol * 1.05, "bandpass", 4200, 2800, 3.2);
+        this.playFilteredNoise(ctx, comp, now, 0.012, vol * 1.15, "bandpass", 4200, 2800, 3.2);
         break;
       }
       case "lock": {
@@ -441,9 +459,8 @@ class SpatialAudioEngine {
         break;
       }
       case "switch": {
-        // Crisp mechanical weapon safety / draw clack
-        this.playFilteredNoise(ctx, comp, now, 0.022, vol * 0.8, "bandpass", 2600, 1800, 2.8);
-        this.playFilteredNoise(ctx, comp, now + 0.045, 0.024, vol * 0.9, "bandpass", 3200, 2200, 3.0);
+        this.playFilteredNoise(ctx, comp, now, 0.024, vol * 0.88, "bandpass", 2600, 1800, 2.8);
+        this.playFilteredNoise(ctx, comp, now + 0.045, 0.026, vol * 0.98, "bandpass", 3200, 2200, 3.0);
         break;
       }
       case "radar": {
