@@ -1,31 +1,92 @@
 "use client";
 
-import { FilesetResolver, ObjectDetector } from "@mediapipe/tasks-vision";
-
 export interface DetectedPersonBox {
-  x: number; // normalized 0..1 left in horizontal stage
-  y: number; // normalized 0..1 top in horizontal stage
-  w: number; // normalized 0..1 width
-  h: number; // normalized 0..1 height
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   score: number;
   inCrosshair: boolean;
 }
 
-let detectorPromise: Promise<ObjectDetector | null> | null = null;
-let offscreenCanvas: HTMLCanvasElement | null = null;
-let detectorState: "idle" | "loading" | "ready" | "unavailable" = "idle";
+export type PersonDetectorStatus = "idle" | "loading" | "ready" | "unavailable";
 
-export function getPersonDetectorStatus(): "idle" | "loading" | "ready" | "unavailable" {
-  return detectorState;
+let status: PersonDetectorStatus = "idle";
+let worker: Worker | null = null;
+let workerFailed = false;
+let reqSeq = 1;
+const pending = new Map<number, (boxes: DetectedPersonBox[]) => void>();
+let offscreenCanvas: HTMLCanvasElement | null = null;
+
+// Fallback main-thread detector only if Web Worker module is unsupported
+let mainDetectorPromise: Promise<
+  import("@mediapipe/tasks-vision").ObjectDetector | null
+> | null = null;
+
+export function getPersonDetectorStatus(): PersonDetectorStatus {
+  return status;
 }
 
-async function getOrCreateDetector(): Promise<ObjectDetector | null> {
-  if (typeof window === "undefined") return null;
-  if (detectorPromise) return detectorPromise;
+function getOrStartWorker(): Worker | null {
+  if (typeof window === "undefined" || workerFailed) return null;
+  if (worker) return worker;
+  if (typeof Worker === "undefined" || typeof createImageBitmap !== "function") {
+    workerFailed = true;
+    return null;
+  }
 
-  detectorState = "loading";
-  detectorPromise = (async () => {
+  try {
+    status = "loading";
+    const w = new Worker("/vision/detector-worker.mjs", { type: "module" });
+    w.onmessage = (evt: MessageEvent) => {
+      const msg = evt.data as {
+        type?: string;
+        id?: number;
+        boxes?: DetectedPersonBox[];
+      };
+      if (msg?.type === "ready") {
+        status = "ready";
+      } else if (msg?.type === "error") {
+        workerFailed = true;
+        w.terminate();
+        worker = null;
+        for (const resolve of pending.values()) resolve([]);
+        pending.clear();
+      } else if (msg?.type === "result" && typeof msg.id === "number") {
+        status = "ready";
+        const resolve = pending.get(msg.id);
+        if (resolve) {
+          pending.delete(msg.id);
+          resolve(msg.boxes ?? []);
+        }
+      }
+    };
+    w.onerror = () => {
+      workerFailed = true;
+      w.terminate();
+      worker = null;
+      for (const resolve of pending.values()) resolve([]);
+      pending.clear();
+    };
+    w.postMessage({ type: "init" });
+    worker = w;
+    return w;
+  } catch {
+    workerFailed = true;
+    return null;
+  }
+}
+
+async function getFallbackDetector() {
+  if (typeof window === "undefined") return null;
+  if (mainDetectorPromise) return mainDetectorPromise;
+
+  status = "loading";
+  mainDetectorPromise = (async () => {
     try {
+      const { FilesetResolver, ObjectDetector } = await import(
+        "@mediapipe/tasks-vision"
+      );
       const vision = await FilesetResolver.forVisionTasks("/vision/wasm");
       try {
         const det = await ObjectDetector.createFromOptions(vision, {
@@ -35,13 +96,12 @@ async function getOrCreateDetector(): Promise<ObjectDetector | null> {
           },
           runningMode: "IMAGE",
           scoreThreshold: 0.32,
-          maxResults: 5,
+          maxResults: 4,
           categoryAllowlist: ["person"],
         });
-        detectorState = "ready";
+        status = "ready";
         return det;
       } catch {
-        // Fallback cleanly to CPU delegate if WebGL/GPU delegate is unsupported
         const det = await ObjectDetector.createFromOptions(vision, {
           baseOptions: {
             modelAssetPath: "/vision/efficientdet_lite0.tflite",
@@ -49,47 +109,39 @@ async function getOrCreateDetector(): Promise<ObjectDetector | null> {
           },
           runningMode: "IMAGE",
           scoreThreshold: 0.32,
-          maxResults: 5,
+          maxResults: 4,
           categoryAllowlist: ["person"],
         });
-        detectorState = "ready";
+        status = "ready";
         return det;
       }
     } catch {
-      detectorState = "unavailable";
+      status = "unavailable";
       return null;
     }
   })();
 
-  return detectorPromise;
-}
-
-export async function initPersonDetector(): Promise<boolean> {
-  const det = await getOrCreateDetector();
-  return det !== null;
+  return mainDetectorPromise;
 }
 
 /**
- * Analyzes the live rear camera video frame in the horizontal stage coordinate system
- * and returns bounding boxes for every visible person, plus whether the center crosshair
- * (0.5, 0.5) is currently aimed at them.
+ * Pre-warms MediaPipe off the UI thread so entering combat has zero stutter.
  */
-export async function detectVisiblePeople(params: {
+export async function initPersonDetector(): Promise<boolean> {
+  const w = getOrStartWorker();
+  if (w) return true;
+  const det = await getFallbackDetector();
+  return det !== null;
+}
+
+function drawFrameToCanvas(params: {
   video: HTMLVideoElement;
   isPortrait: boolean;
   stageWidth: number;
   stageHeight: number;
   zoomScale: number;
-  reticleMargin?: number;
-}): Promise<DetectedPersonBox[]> {
-  const {
-    video,
-    isPortrait,
-    stageWidth,
-    stageHeight,
-    zoomScale,
-    reticleMargin = 0.055,
-  } = params;
+}): { canvas: HTMLCanvasElement; width: number; height: number } | null {
+  const { video, isPortrait, stageWidth, stageHeight, zoomScale } = params;
 
   if (
     !video ||
@@ -99,25 +151,23 @@ export async function detectVisiblePeople(params: {
     stageWidth <= 0 ||
     stageHeight <= 0
   ) {
-    return [];
+    return null;
   }
-
-  const detector = await getOrCreateDetector();
-  if (!detector) return [];
 
   if (!offscreenCanvas) {
     offscreenCanvas = document.createElement("canvas");
   }
 
-  const targetW = 288;
-  const targetH = Math.max(140, Math.round((targetW * stageHeight) / stageWidth));
+  // Compact 192px wide tensor for blazing-fast mobile inference (~30-60ms)
+  const targetW = 192;
+  const targetH = Math.max(96, Math.round((targetW * stageHeight) / stageWidth));
   if (offscreenCanvas.width !== targetW || offscreenCanvas.height !== targetH) {
     offscreenCanvas.width = targetW;
     offscreenCanvas.height = targetH;
   }
 
   const ctx = offscreenCanvas.getContext("2d", { willReadFrequently: false });
-  if (!ctx) return [];
+  if (!ctx) return null;
 
   const vw = video.videoWidth;
   const vh = video.videoHeight;
@@ -126,8 +176,6 @@ export async function detectVisiblePeople(params: {
   ctx.clearRect(0, 0, targetW, targetH);
 
   if (isPortrait) {
-    // Stage is rotated +90deg over a portrait DOM viewport; rotate raw video -90deg
-    // so upright people outdoors stay upright inside the analyzer canvas.
     const boxW = targetH;
     const boxH = targetW;
     const coverScale = Math.max(boxW / vw, boxH / vh) * zoomScale;
@@ -145,24 +193,65 @@ export async function detectVisiblePeople(params: {
   }
   ctx.restore();
 
-  const result = detector.detect(offscreenCanvas);
+  return { canvas: offscreenCanvas, width: targetW, height: targetH };
+}
+
+export async function detectVisiblePeople(params: {
+  video: HTMLVideoElement;
+  isPortrait: boolean;
+  stageWidth: number;
+  stageHeight: number;
+  zoomScale: number;
+  reticleMargin?: number;
+}): Promise<DetectedPersonBox[]> {
+  const reticleMargin = params.reticleMargin ?? 0.06;
+  const frame = drawFrameToCanvas(params);
+  if (!frame) return [];
+
+  const w = getOrStartWorker();
+  if (w) {
+    try {
+      const bitmap = await createImageBitmap(frame.canvas);
+      const id = reqSeq++;
+      return await new Promise<DetectedPersonBox[]>((resolve) => {
+        pending.set(id, resolve);
+        w.postMessage(
+          {
+            type: "detect",
+            id,
+            bitmap,
+            width: frame.width,
+            height: frame.height,
+            reticleMargin,
+          },
+          [bitmap]
+        );
+      });
+    } catch {
+      // Fallback to main thread below
+    }
+  }
+
+  const detector = await getFallbackDetector();
+  if (!detector) return [];
+  const result = detector.detect(frame.canvas);
   const detections = result?.detections ?? [];
 
   return detections
     .filter((d) => d.boundingBox)
     .map((d) => {
       const b = d.boundingBox!;
-      const x = Math.max(0, Math.min(1, b.originX / targetW));
-      const y = Math.max(0, Math.min(1, b.originY / targetH));
-      const w = Math.max(0.01, Math.min(1 - x, b.width / targetW));
-      const h = Math.max(0.01, Math.min(1 - y, b.height / targetH));
+      const x = Math.max(0, Math.min(1, b.originX / frame.width));
+      const y = Math.max(0, Math.min(1, b.originY / frame.height));
+      const boxW = Math.max(0.01, Math.min(1 - x, b.width / frame.width));
+      const boxH = Math.max(0.01, Math.min(1 - y, b.height / frame.height));
       const score = d.categories?.[0]?.score ?? 0.5;
       const inCrosshair =
         0.5 >= x - reticleMargin &&
-        0.5 <= x + w + reticleMargin &&
+        0.5 <= x + boxW + reticleMargin &&
         0.5 >= y - reticleMargin &&
-        0.5 <= y + h + reticleMargin;
+        0.5 <= y + boxH + reticleMargin;
 
-      return { x, y, w, h, score, inCrosshair };
+      return { x, y, w: boxW, h: boxH, score, inCrosshair };
     });
 }

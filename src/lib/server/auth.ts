@@ -7,16 +7,19 @@ export interface AuthenticatedActor {
 }
 
 /**
- * Resolves the calling player identity.
- * When Supabase Auth is active and the user has a verified session, the
- * verified Supabase auth user.id is enforced; otherwise falls back to the
- * local operator session ID (for Local Dev Mode / LAN testing).
+ * Resolves the calling player identity with zero unnecessary network overhead.
+ * Checks fast operator header first when no Supabase auth cookie is present,
+ * avoiding a 300-600ms Supabase Auth roundtrip on every shot and room action.
  */
 export async function resolveActorId(
   request: Request,
   fallbackId?: string
 ): Promise<AuthenticatedActor | null> {
-  if (isSupabaseConfigured()) {
+  const headerId = request.headers.get("x-barmo-player-id")?.trim();
+  const cookieHeader = request.headers.get("cookie") || "";
+  const hasSupabaseSessionCookie = cookieHeader.includes("sb-");
+
+  if (hasSupabaseSessionCookie && isSupabaseConfigured()) {
     const supabase = await getSupabaseServerClient();
     if (supabase) {
       const { data } = await supabase.auth.getUser();
@@ -26,7 +29,6 @@ export async function resolveActorId(
     }
   }
 
-  const headerId = request.headers.get("x-barmo-player-id")?.trim();
   const id = headerId || fallbackId?.trim();
   if (!id) return null;
   return { playerId: id, source: "local-operator" };

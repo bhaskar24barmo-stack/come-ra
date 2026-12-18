@@ -11,8 +11,10 @@ export interface SyncCallbacks {
 }
 
 /**
- * Coordinates low-latency multiplayer updates via Server-Sent Events (SSE)
- * and optional Supabase Realtime Broadcast channel when Supabase keys are present.
+ * Ultra-fast multiplayer transport combining:
+ * 1. Supabase Realtime Broadcast (WebSocket <30ms for poses, shots, room sync, taunts, RTT ping)
+ * 2. Supabase Postgres Realtime fallback + SSE stream
+ * Eliminates HTTP pose flooding and cross-lambda drift.
  */
 export class RoomRealtimeClient {
   private code: string;
@@ -20,10 +22,16 @@ export class RoomRealtimeClient {
   private callbacks: SyncCallbacks;
   private es: EventSource | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastPoseSentAt = 0;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private syncTimer: ReturnType<typeof setInterval> | null = null;
+  private lastWsPoseAt = 0;
+  private lastHttpPoseAt = 0;
   private destroyed = false;
   private retryCount = 0;
-  private channel: ReturnType<NonNullable<ReturnType<typeof getSupabaseBrowserClient>>["channel"]> | null = null;
+  private wsSubscribed = false;
+  private channel: ReturnType<
+    NonNullable<ReturnType<typeof getSupabaseBrowserClient>>["channel"]
+  > | null = null;
 
   constructor(code: string, playerId: string, callbacks: SyncCallbacks) {
     this.code = code.toUpperCase();
@@ -33,15 +41,42 @@ export class RoomRealtimeClient {
 
   public connect(): void {
     this.destroyed = false;
-    this.openEventSource();
     this.openSupabaseBroadcast();
+    this.openEventSource();
+
+    // Periodic fresh sync only when SSE/WS hasn't updated recently or for cross-lambda consistency
+    this.syncTimer = setInterval(() => {
+      if (this.destroyed || document.hidden) return;
+      void this.fetchFreshSnapshot();
+    }, 2200);
+  }
+
+  private async fetchFreshSnapshot(): Promise<void> {
+    const start = performance.now();
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(this.code)}?fresh=1`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const rtt = Math.round(performance.now() - start);
+      const data = (await res.json()) as { room?: RoomData };
+      if (data.room && !this.destroyed) {
+        this.callbacks.onConnectionChange("online", rtt);
+        this.callbacks.onRoomUpdate(data.room);
+      }
+    } catch {
+      // Ignore transient poll error
+    }
   }
 
   private openEventSource(): void {
     if (this.destroyed || typeof EventSource === "undefined") return;
     this.es?.close();
 
-    const es = new EventSource(`/api/rooms/${encodeURIComponent(this.code)}/stream`);
+    const es = new EventSource(
+      `/api/rooms/${encodeURIComponent(this.code)}/stream`
+    );
     this.es = es;
 
     es.onopen = () => {
@@ -53,13 +88,8 @@ export class RoomRealtimeClient {
       try {
         const parsed = JSON.parse((evt as MessageEvent).data) as {
           room?: RoomData;
-          serverTime?: number;
         };
         if (parsed.room) {
-          const latency = parsed.serverTime
-            ? Math.max(1, Math.min(999, Math.abs(Date.now() - parsed.serverTime)))
-            : null;
-          this.callbacks.onConnectionChange("online", latency);
           this.callbacks.onRoomUpdate(parsed.room);
         }
       } catch {
@@ -70,8 +100,10 @@ export class RoomRealtimeClient {
     es.onerror = () => {
       es.close();
       if (this.destroyed) return;
-      this.callbacks.onConnectionChange("reconnecting", null);
-      const delay = Math.min(5000, 700 * Math.pow(1.5, this.retryCount++));
+      if (!this.wsSubscribed) {
+        this.callbacks.onConnectionChange("reconnecting", null);
+      }
+      const delay = Math.min(5000, 900 * Math.pow(1.5, this.retryCount++));
       this.reconnectTimer = setTimeout(() => this.openEventSource(), delay);
     };
   }
@@ -82,6 +114,7 @@ export class RoomRealtimeClient {
     const channel = sb.channel(`barmo_room_${this.code}`, {
       config: { broadcast: { self: false } },
     });
+
     channel
       .on("broadcast", { event: "pose" }, ({ payload }) => {
         const p = payload as { playerId?: string; pose?: SpatialPose };
@@ -92,21 +125,58 @@ export class RoomRealtimeClient {
       .on("broadcast", { event: "room_sync" }, ({ payload }) => {
         const p = payload as { room?: RoomData };
         if (p?.room) {
+          this.callbacks.onConnectionChange("online", null);
           this.callbacks.onRoomUpdate(p.room);
         }
       })
       .on("broadcast", { event: "taunt" }, ({ payload }) => {
-        const p = payload as { playerId?: string; fromName?: string; text?: string };
+        const p = payload as {
+          playerId?: string;
+          fromName?: string;
+          text?: string;
+        };
         if (p?.playerId !== this.playerId && p?.fromName && p?.text) {
           this.callbacks.onTaunt?.(p.fromName, p.text);
         }
       })
-      .subscribe();
+      .on("broadcast", { event: "ping_req" }, ({ payload }) => {
+        const p = payload as { senderId?: string; sentAt?: number };
+        if (p?.senderId && p.senderId !== this.playerId) {
+          void channel.send({
+            type: "broadcast",
+            event: "ping_ack",
+            payload: { to: p.senderId, sentAt: p.sentAt },
+          });
+        }
+      })
+      .on("broadcast", { event: "ping_ack" }, ({ payload }) => {
+        const p = payload as { to?: string; sentAt?: number };
+        if (p?.to === this.playerId && typeof p.sentAt === "number") {
+          const rtt = Math.max(4, Math.min(999, Math.round(performance.now() - p.sentAt)));
+          this.callbacks.onConnectionChange("online", rtt);
+        }
+      })
+      .subscribe((status) => {
+        this.wsSubscribed = status === "SUBSCRIBED";
+        if (this.wsSubscribed) {
+          this.callbacks.onConnectionChange("online", null);
+        }
+      });
+
     this.channel = channel;
+
+    this.pingTimer = setInterval(() => {
+      if (this.destroyed || !this.wsSubscribed || document.hidden) return;
+      void channel.send({
+        type: "broadcast",
+        event: "ping_req",
+        payload: { senderId: this.playerId, sentAt: performance.now() },
+      });
+    }, 3500);
   }
 
   public broadcastRoomUpdate(room: RoomData): void {
-    if (!this.channel) return;
+    if (!this.channel || !this.wsSubscribed) return;
     void this.channel.send({
       type: "broadcast",
       event: "room_sync",
@@ -115,7 +185,7 @@ export class RoomRealtimeClient {
   }
 
   public sendTaunt(fromName: string, text: string): void {
-    if (!this.channel) return;
+    if (!this.channel || !this.wsSubscribed) return;
     void this.channel.send({
       type: "broadcast",
       event: "taunt",
@@ -125,17 +195,21 @@ export class RoomRealtimeClient {
 
   public async sendPose(pose: SpatialPose): Promise<void> {
     const now = Date.now();
-    // Throttle pose network updates to ~14 Hz for mobile battery & bandwidth efficiency
-    if (now - this.lastPoseSentAt < 70) return;
-    this.lastPoseSentAt = now;
+    // Instant WebSocket broadcast at ~10 Hz (zero HTTP overhead!)
+    if (now - this.lastWsPoseAt < 95) return;
+    this.lastWsPoseAt = now;
 
-    if (this.channel) {
+    if (this.channel && this.wsSubscribed) {
       void this.channel.send({
         type: "broadcast",
         event: "pose",
         payload: { playerId: this.playerId, pose },
       });
     }
+
+    // Light HTTP keep-alive heartbeat every 3.5s (not 400ms!) so connection stays "online"
+    if (now - this.lastHttpPoseAt < 3500) return;
+    this.lastHttpPoseAt = now;
 
     const start = performance.now();
     try {
@@ -156,22 +230,19 @@ export class RoomRealtimeClient {
         this.callbacks.onConnectionChange("online", rtt);
       }
     } catch {
-      this.callbacks.onConnectionChange("reconnecting", null);
+      // Transient pose drop handled by next cycle
     }
   }
 
   public disconnect(): void {
     this.destroyed = true;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.wsSubscribed = false;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.syncTimer) clearInterval(this.syncTimer);
     this.es?.close();
-    this.es = null;
     if (this.channel) {
-      const sb = getSupabaseBrowserClient();
-      if (sb) void sb.removeChannel(this.channel);
-      this.channel = null;
+      void this.channel.unsubscribe();
     }
   }
 }

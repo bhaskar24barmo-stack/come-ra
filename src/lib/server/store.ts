@@ -588,7 +588,19 @@ export function updatePlayerPose(
   }
 
   tickRoomState(room, now);
-  notifyRoom(room);
+  // Notify local SSE listeners without hammering Supabase DB on every pose frame;
+  // live high-frequency poses travel over Supabase Realtime Broadcast WebSockets.
+  const listeners = getStore().listeners.get(room.code);
+  if (listeners) {
+    const snap = cloneRoom(room);
+    for (const fn of listeners) {
+      try {
+        fn(snap);
+      } catch {
+        // Ignore closed listener
+      }
+    }
+  }
   return cloneRoom(room);
 }
 

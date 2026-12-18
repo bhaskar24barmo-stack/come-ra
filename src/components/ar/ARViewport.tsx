@@ -10,7 +10,6 @@ import {
   detectVisiblePeople,
   getPersonDetectorStatus,
   initPersonDetector,
-  type DetectedPersonBox,
 } from "@/lib/ar/personDetector";
 import { spatialAudio } from "@/lib/ar/audio";
 import { RoomRealtimeClient } from "@/lib/multiplayer/sync";
@@ -73,7 +72,6 @@ export function ARViewport({
   const [damageFlashAt, setDamageFlashAt] = useState(0);
   const [lastDamageTaken, setLastDamageTaken] = useState(0);
   const [lastAttackerName, setLastAttackerName] = useState<string | null>(null);
-  const [visiblePeople, setVisiblePeople] = useState<DetectedPersonBox[]>([]);
   const [sightLocked, setSightLocked] = useState(false);
   const [detectorStatus, setDetectorStatus] = useState<
     "idle" | "loading" | "ready" | "unavailable"
@@ -84,6 +82,7 @@ export function ARViewport({
   );
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const sightBoxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const realtimeRef = useRef<RoomRealtimeClient | null>(null);
@@ -365,8 +364,8 @@ export function ARViewport({
           const stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: "environment" },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
+              width: { ideal: 960 },
+              height: { ideal: 540 },
             },
             audio: false,
           });
@@ -460,51 +459,78 @@ export function ARViewport({
     };
   }, [phase]);
 
-  // Real-time on-device person sight detection (~7.5 FPS) over live rear camera feed
+  // Off-thread Web Worker person detection with imperative GPU target bracket (zero UI re-renders!)
   useEffect(() => {
     if (phase !== "active" || !cameraActive) {
-      setVisiblePeople([]);
+      if (sightBoxRef.current) sightBoxRef.current.style.display = "none";
       setSightLocked(false);
       return;
     }
 
     let cancelled = false;
-    let busy = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const zoomScale = isScoped ? (selectedGun === "sniper" ? 1.55 : 1.25) : 1;
     const stageW = isPortrait ? viewport.h : viewport.w;
     const stageH = isPortrait ? viewport.w : viewport.h;
+    let lastStatus = getPersonDetectorStatus();
+    let lastLocked = false;
 
-    const timer = setInterval(() => {
-      if (cancelled || busy || document.hidden || !videoRef.current) return;
-      busy = true;
-      void detectVisiblePeople({
-        video: videoRef.current,
-        isPortrait,
-        stageWidth: stageW,
-        stageHeight: stageH,
-        zoomScale,
-      })
-        .then((boxes) => {
-          if (cancelled) return;
-          const st = getPersonDetectorStatus();
-          setDetectorStatus(st);
-          setVisiblePeople(boxes);
-          const now = Date.now();
-          if (boxes.some((b) => b.inCrosshair)) {
-            lastSightLockAtRef.current = now;
-            setSightLocked(true);
-          } else {
-            setSightLocked(now - lastSightLockAtRef.current < 260);
-          }
-        })
-        .finally(() => {
-          busy = false;
+    const runStep = async () => {
+      if (cancelled) return;
+      const t0 = performance.now();
+      if (!document.hidden && videoRef.current) {
+        const boxes = await detectVisiblePeople({
+          video: videoRef.current,
+          isPortrait,
+          stageWidth: stageW,
+          stageHeight: stageH,
+          zoomScale,
         });
-    }, 135);
+        if (cancelled) return;
+
+        const st = getPersonDetectorStatus();
+        if (st !== lastStatus) {
+          lastStatus = st;
+          setDetectorStatus(st);
+        }
+
+        const primary = boxes.find((b) => b.inCrosshair) ?? boxes[0] ?? null;
+        const el = sightBoxRef.current;
+        if (el) {
+          if (primary) {
+            el.style.display = "block";
+            el.style.left = `${(primary.x * 100).toFixed(2)}%`;
+            el.style.top = `${(primary.y * 100).toFixed(2)}%`;
+            el.style.width = `${(primary.w * 100).toFixed(2)}%`;
+            el.style.height = `${(primary.h * 100).toFixed(2)}%`;
+          } else {
+            el.style.display = "none";
+          }
+        }
+
+        const now = Date.now();
+        if (boxes.some((b) => b.inCrosshair)) {
+          lastSightLockAtRef.current = now;
+        }
+        const nextLocked = now - lastSightLockAtRef.current < 280;
+        if (nextLocked !== lastLocked) {
+          lastLocked = nextLocked;
+          setSightLocked(nextLocked);
+        }
+      }
+
+      if (!cancelled) {
+        const elapsed = performance.now() - t0;
+        const waitMs = Math.max(95, Math.min(260, Math.round(elapsed * 0.9)));
+        timer = setTimeout(() => void runStep(), waitMs);
+      }
+    };
+
+    timer = setTimeout(() => void runStep(), 120);
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
     };
   }, [phase, cameraActive, isPortrait, viewport.w, viewport.h, isScoped, selectedGun]);
 
@@ -862,7 +888,7 @@ export function ARViewport({
               connectionStatus={connectionStatus}
               latencyMs={latencyMs}
               surroundingSectors={surroundingSectors}
-              visiblePeople={visiblePeople}
+              sightBoxRef={sightBoxRef}
               sightLocked={sightLocked}
               detectorStatus={detectorStatus}
               selectedFriendId={selectedFriendId}

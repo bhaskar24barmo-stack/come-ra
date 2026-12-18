@@ -24,7 +24,7 @@ export default function ArenaPage({
 
     const bootstrap = async () => {
       try {
-        // Instant Solo Shootout vs 3 moving targets
+        // Instant 1-call Solo Range launch (no 3x sequential waterfall!)
         if (upperCode === "PRACTICE" || upperCode === "SOLO") {
           const createRes = await fetch("/api/rooms", {
             method: "POST",
@@ -33,10 +33,11 @@ export default function ArenaPage({
               "x-barmo-player-id": profile.id,
             },
             body: JSON.stringify({
-              name: "Solo Shootout",
+              name: "Solo Range",
               mode: "practice",
               isPrivate: true,
               maxPlayers: 2,
+              autoStart: true,
               host: {
                 playerId: profile.id,
                 username: profile.username,
@@ -49,25 +50,11 @@ export default function ArenaPage({
           if (!createRes.ok || !created.room) {
             throw new Error("Could not start solo match.");
           }
-
-          await fetch(`/api/rooms/${encodeURIComponent(created.room.code)}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              "x-barmo-player-id": profile.id,
-            },
-            body: JSON.stringify({ action: "rematch", playerId: profile.id }),
-          });
-
-          const readyRes = await fetch(
-            `/api/rooms/${encodeURIComponent(created.room.code)}`
-          );
-          const readyData = (await readyRes.json()) as { room: RoomData };
-          if (active) setRoom(readyData.room);
+          if (active) setRoom(created.room);
           return;
         }
 
-        const res = await fetch(`/api/rooms/${encodeURIComponent(upperCode)}`);
+        const res = await fetch(`/api/rooms/${encodeURIComponent(upperCode)}?fresh=1`);
         if (!res.ok) {
           throw new Error(`Room ${upperCode} not found.`);
         }

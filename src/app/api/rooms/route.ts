@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { createRoom, listPublicRoomsAsync } from "@/lib/server/store";
+import {
+  createRoom,
+  listPublicRoomsAsync,
+  persistRoomNow,
+  resetPracticeOrRematch,
+} from "@/lib/server/store";
 import { resolveActorId } from "@/lib/server/auth";
 import type { GameMode } from "@/lib/game/types";
 
@@ -17,6 +22,7 @@ export async function POST(request: Request) {
       isPrivate?: boolean;
       maxPlayers?: number;
       anchorLabel?: string;
+      autoStart?: boolean;
       host?: {
         playerId?: string;
         username?: string;
@@ -35,10 +41,10 @@ export async function POST(request: Request) {
 
     const username = (body.host?.username || "Operator").trim().slice(0, 24);
     const playerTag = (body.host?.playerTag || "OPR-0001").trim().slice(0, 16);
-    const avatarColor = body.host?.avatarColor || "#6D5BFF";
+    const avatarColor = body.host?.avatarColor || "#00F0FF";
 
-    const room = createRoom({
-      name: body.name || "BARMO AR Arena",
+    let room = createRoom({
+      name: body.name || "COME RA Arena",
       mode: body.mode || "private_multiplayer",
       isPrivate: body.isPrivate ?? true,
       maxPlayers: body.maxPlayers ?? 6,
@@ -50,6 +56,18 @@ export async function POST(request: Request) {
         avatarColor,
       },
     });
+
+    if (body.autoStart) {
+      const started = resetPracticeOrRematch(room.code, actor.playerId);
+      if (started) room = started;
+    }
+
+    // Await persistence so cross-lambda joins find the room immediately
+    if (room.mode !== "practice") {
+      await persistRoomNow(room.code);
+    } else {
+      void persistRoomNow(room.code);
+    }
 
     return NextResponse.json({ room }, { status: 201 });
   } catch {

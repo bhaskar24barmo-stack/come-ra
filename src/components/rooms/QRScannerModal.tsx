@@ -59,27 +59,30 @@ export function QRScannerModal({
           await videoRef.current.play();
         }
 
+        let lastScanAt = 0;
         const scanFrame = () => {
           if (cancelled) return;
+          const now = performance.now();
           const video = videoRef.current;
           const canvas = canvasRef.current;
           if (
+            now - lastScanAt >= 140 &&
             video &&
             canvas &&
             video.readyState === video.HAVE_ENOUGH_DATA &&
             video.videoWidth > 0
           ) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
+            lastScanAt = now;
+            const scanW = Math.min(320, video.videoWidth);
+            const scanH = Math.max(180, Math.round((scanW * video.videoHeight) / video.videoWidth));
+            if (canvas.width !== scanW || canvas.height !== scanH) {
+              canvas.width = scanW;
+              canvas.height = scanH;
+            }
             const ctx = canvas.getContext("2d", { willReadFrequently: true });
             if (ctx) {
-              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-              const imgData = ctx.getImageData(
-                0,
-                0,
-                canvas.width,
-                canvas.height
-              );
+              ctx.drawImage(video, 0, 0, scanW, scanH);
+              const imgData = ctx.getImageData(0, 0, scanW, scanH);
               const code = jsQR(imgData.data, imgData.width, imgData.height);
               if (code?.data) {
                 const parsed = extractRoomCode(code.data);

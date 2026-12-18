@@ -2,12 +2,24 @@
 
 import React, { use, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Crown, LogOut, Play, Users, Wifi } from "lucide-react";
+import {
+  CheckCircle2,
+  Crown,
+  Eye,
+  LogOut,
+  Play,
+  Users,
+  Wifi,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useBarmo } from "@/components/BarmoProvider";
 import { QRCodeCard } from "@/components/rooms/QRCodeCard";
 import { RoomRealtimeClient } from "@/lib/multiplayer/sync";
 import { spatialAudio } from "@/lib/ar/audio";
+import {
+  getPersonDetectorStatus,
+  initPersonDetector,
+} from "@/lib/ar/personDetector";
 import type { ConnectionStatus, RoomData } from "@/lib/game/types";
 
 export default function RoomLobbyPage({
@@ -23,16 +35,29 @@ export default function RoomLobbyPage({
   const [room, setRoom] = useState<RoomData | null>(null);
   const [loading, setLoading] = useState(true);
   const [conn, setConn] = useState<ConnectionStatus>("online");
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [aiStatus, setAiStatus] = useState<string>(() =>
+    getPersonDetectorStatus()
+  );
   const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
   const prevCountRef = useRef<number>(1);
   const realtimeRef = useRef<RoomRealtimeClient | null>(null);
+
+  useEffect(() => {
+    void initPersonDetector();
+    const id = setInterval(() => setAiStatus(getPersonDetectorStatus()), 450);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     const ensureJoined = async () => {
       try {
-        const res = await fetch(`/api/rooms/${encodeURIComponent(upperCode)}`);
+        const res = await fetch(
+          `/api/rooms/${encodeURIComponent(upperCode)}?fresh=1`,
+          { cache: "no-store" }
+        );
         if (!res.ok) {
           setLoading(false);
           return;
@@ -67,6 +92,7 @@ export default function RoomLobbyPage({
             const joined = (await joinRes.json()) as { room: RoomData };
             setRoom(joined.room);
             setActiveRoomCode(joined.room.code);
+            realtimeRef.current?.broadcastRoomUpdate(joined.room);
           }
         } else {
           setRoom(data.room);
@@ -77,24 +103,32 @@ export default function RoomLobbyPage({
       }
     };
 
-    void ensureJoined();
-
     const client = new RoomRealtimeClient(upperCode, profile.id, {
       onRoomUpdate: (next) => {
         setRoom(next);
       },
-      onConnectionChange: (status) => {
+      onConnectionChange: (status, rtt) => {
         setConn(status);
+        if (rtt !== null) setLatencyMs(rtt);
       },
     });
     client.connect();
     realtimeRef.current = client;
 
+    void ensureJoined();
+
     return () => {
       active = false;
       client.disconnect();
     };
-  }, [upperCode, profile, setActiveRoomCode]);
+  }, [
+    upperCode,
+    profile.id,
+    profile.username,
+    profile.playerTag,
+    profile.avatarColor,
+    setActiveRoomCode,
+  ]);
 
   // Alert when a friend connects nearby in the lobby
   useEffect(() => {
@@ -125,10 +159,16 @@ export default function RoomLobbyPage({
         const ms = Math.max(0, (room.countdownEndsAt ?? 0) - Date.now());
         setCountdownLeft(Math.ceil(ms / 1000));
         if (ms <= 0) {
-          void fetch(`/api/rooms/${encodeURIComponent(room.code)}`)
+          void fetch(
+            `/api/rooms/${encodeURIComponent(room.code)}?fresh=1`,
+            { cache: "no-store" }
+          )
             .then((r) => r.json())
             .then((d: { room?: RoomData }) => {
-              if (d.room) setRoom(d.room);
+              if (d.room) {
+                setRoom(d.room);
+                realtimeRef.current?.broadcastRoomUpdate(d.room);
+              }
             });
         }
       }, 200);
@@ -224,13 +264,22 @@ export default function RoomLobbyPage({
       title={room.name}
       backHref="/"
       rightSlot={
-        <span
-          className={`badge-pill ${
-            conn === "online" ? "badge-mint" : "badge-danger"
-          }`}
-        >
-          <Wifi size={12} /> {conn.toUpperCase()}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span
+            className={`badge-pill ${aiStatus === "ready" ? "badge-mint" : ""}`}
+            style={{ fontSize: 9.5 }}
+          >
+            <Eye size={11} /> {aiStatus === "ready" ? "SIGHT READY" : "WARMING AI"}
+          </span>
+          <span
+            className={`badge-pill ${
+              conn === "online" ? "badge-mint" : "badge-danger"
+            }`}
+          >
+            <Wifi size={11} />{" "}
+            {latencyMs !== null ? `${latencyMs}MS` : conn.toUpperCase()}
+          </span>
+        </div>
       }
     >
       {friendsConnected.length > 0 && (

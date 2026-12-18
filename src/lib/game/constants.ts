@@ -2,7 +2,7 @@ import type { GunId, GunSpec } from "./types";
 
 export const MAX_ROOM_PLAYERS = 6;
 export const DEFAULT_MATCH_DURATION_SEC = 180;
-export const LOBBY_COUNTDOWN_MS = 2500;
+export const LOBBY_COUNTDOWN_MS = 1200;
 export const MAX_HP = 100;
 
 export const PLAYER_COLORS = [

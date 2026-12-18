@@ -14,11 +14,12 @@ import {
 import type { SpatialPose } from "@/lib/game/types";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ code: string }> }
 ) {
   const { code } = await context.params;
-  const room = await loadRoomAsync(code);
+  const fresh = new URL(request.url).searchParams.get("fresh") === "1";
+  const room = await loadRoomAsync(code, { forceFresh: fresh });
   if (!room) {
     return NextResponse.json({ error: "Room not found." }, { status: 404 });
   }

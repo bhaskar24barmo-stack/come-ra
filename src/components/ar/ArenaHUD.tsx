@@ -7,16 +7,17 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Radio,
   RotateCcw,
   RotateCw,
   Skull,
   Trophy,
   Users,
   Wifi,
+  Zap,
   ZoomIn,
 } from "lucide-react";
 import { GUNS, GUN_LIST } from "@/lib/game/constants";
-import type { DetectedPersonBox } from "@/lib/ar/personDetector";
 import type {
   ConnectionStatus,
   GunId,
@@ -43,7 +44,7 @@ export function ArenaHUD({
   connectionStatus,
   latencyMs,
   surroundingSectors,
-  visiblePeople,
+  sightBoxRef,
   sightLocked,
   detectorStatus,
   selectedFriendId,
@@ -79,7 +80,7 @@ export function ArenaHUD({
   connectionStatus: ConnectionStatus;
   latencyMs: number | null;
   surroundingSectors: SurroundingEnemySector[];
-  visiblePeople: DetectedPersonBox[];
+  sightBoxRef: React.RefObject<HTMLDivElement | null>;
   sightLocked: boolean;
   detectorStatus: "idle" | "loading" | "ready" | "unavailable";
   selectedFriendId: string | null;
@@ -110,6 +111,7 @@ export function ArenaHUD({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showHitMarker, setShowHitMarker] = useState(false);
   const [showDamageFlash, setShowDamageFlash] = useState(false);
+  const [commsOpen, setCommsOpen] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -193,49 +195,46 @@ export function ArenaHUD({
         transition: "box-shadow 0.14s ease",
       }}
     >
-      {/* CAMERA SIGHT TARGET LOCK BRACKETS ON VISIBLE PEOPLE */}
-      {cameraActive &&
-        visiblePeople.map((p, idx) => (
-          <div
-            key={`${idx}_${Math.round(p.x * 100)}`}
-            style={{
-              position: "absolute",
-              left: `${p.x * 100}%`,
-              top: `${p.y * 100}%`,
-              width: `${p.w * 100}%`,
-              height: `${p.h * 100}%`,
-              border: `2px dashed ${p.inCrosshair ? "#39FF9C" : "rgba(0, 240, 255, 0.7)"}`,
-              borderRadius: 12,
-              boxShadow: p.inCrosshair
-                ? "0 0 24px rgba(57, 255, 156, 0.45), inset 0 0 18px rgba(57, 255, 156, 0.16)"
-                : "none",
-              pointerEvents: "none",
-              zIndex: 14,
-              transition: "all 0.08s linear",
-            }}
-          >
-            {p.inCrosshair && activeTarget && (
-              <span
-                style={{
-                  position: "absolute",
-                  top: -22,
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  background: "rgba(5, 16, 12, 0.9)",
-                  border: "1px solid #39FF9C",
-                  color: "#39FF9C",
-                  fontSize: 10,
-                  fontWeight: 900,
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {activeTarget.username.toUpperCase()} · IN SIGHT
-              </span>
-            )}
-          </div>
-        ))}
+      {/* 60FPS IMPERATIVE TARGET LOCK BRACKETS (ZERO REACT RE-RENDERS) */}
+      {cameraActive && (
+        <div
+          ref={sightBoxRef}
+          style={{
+            position: "absolute",
+            display: "none",
+            border: `2px dashed ${sightLocked ? "#24FFA6" : "rgba(0, 240, 255, 0.75)"}`,
+            borderRadius: 12,
+            boxShadow: sightLocked
+              ? "0 0 26px rgba(36, 255, 166, 0.45), inset 0 0 18px rgba(36, 255, 166, 0.14)"
+              : "none",
+            pointerEvents: "none",
+            zIndex: 14,
+            willChange: "left, top, width, height",
+            transition: "left 0.08s linear, top 0.08s linear, width 0.08s linear, height 0.08s linear",
+          }}
+        >
+          {sightLocked && activeTarget && (
+            <span
+              style={{
+                position: "absolute",
+                top: -22,
+                left: "50%",
+                transform: "translateX(-50%)",
+                background: "rgba(5, 16, 12, 0.92)",
+                border: "1px solid #24FFA6",
+                color: "#24FFA6",
+                fontSize: 10,
+                fontWeight: 900,
+                padding: "2px 8px",
+                borderRadius: 999,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {activeTarget.username.toUpperCase()} · LOCKED
+            </span>
+          )}
+        </div>
+      )}
 
       {/* GPU SCREEN KICK WRAPPER */}
       <div
@@ -392,12 +391,12 @@ export function ArenaHUD({
             <span
               className="badge-pill"
               style={{
-                background: "rgba(5, 8, 18, 0.82)",
+                background: "rgba(5, 8, 18, 0.84)",
                 color: "#fff",
                 backdropFilter: "blur(10px)",
               }}
             >
-              ⏱ {mm}:{ss} · {aliveEnemies.length} ENEMIES · {localState?.kills ?? 0} ELIMS
+              {mm}:{ss} · {aliveEnemies.length} ALIVE · {localState?.kills ?? 0} ELIMS
             </span>
 
             {(localState?.kills ?? 0) >= 2 && (
@@ -410,7 +409,7 @@ export function ArenaHUD({
                   animation: "streakPop 0.3s ease-out",
                 }}
               >
-                🔥 {localState!.kills}× STREAK!
+                <Zap size={11} /> {localState!.kills}× STREAK
               </span>
             )}
 
@@ -1089,24 +1088,43 @@ export function ArenaHUD({
           </div>
 
           {room.mode !== "practice" && (
-            <div style={{ display: "flex", gap: 5, pointerEvents: "auto" }}>
-              {["👀 I SEE YOU", "💥 DUCK!", "😂 GOTCHA!"].map((txt) => (
-                <button
-                  key={txt}
-                  type="button"
-                  onClick={() => onSendTaunt(txt)}
-                  className="btn btn-sm"
-                  style={{
-                    padding: "5px 8px",
-                    fontSize: 10,
-                    borderRadius: 999,
-                    background: "rgba(5, 8, 18, 0.82)",
-                    backdropFilter: "blur(10px)",
-                  }}
-                >
-                  {txt}
-                </button>
-              ))}
+            <div style={{ display: "flex", alignItems: "center", gap: 5, pointerEvents: "auto" }}>
+              <button
+                type="button"
+                onClick={() => setCommsOpen((v) => !v)}
+                className={`btn btn-sm ${commsOpen ? "btn-primary" : ""}`}
+                style={{
+                  padding: "6px 10px",
+                  fontSize: 10.5,
+                  borderRadius: 999,
+                  background: commsOpen ? "#00F0FF" : "rgba(5, 8, 18, 0.84)",
+                  color: commsOpen ? "#03060e" : "#fff",
+                  backdropFilter: "blur(10px)",
+                }}
+              >
+                <Radio size={12} /> COMMS
+              </button>
+              {commsOpen &&
+                ["SPOTTED YOU", "TAKE COVER", "GOTCHA!"].map((txt) => (
+                  <button
+                    key={txt}
+                    type="button"
+                    onClick={() => {
+                      onSendTaunt(txt);
+                      setCommsOpen(false);
+                    }}
+                    className="btn btn-sm"
+                    style={{
+                      padding: "6px 9px",
+                      fontSize: 10,
+                      borderRadius: 999,
+                      background: "rgba(7, 12, 26, 0.9)",
+                      backdropFilter: "blur(10px)",
+                    }}
+                  >
+                    {txt}
+                  </button>
+                ))}
             </div>
           )}
         </div>
